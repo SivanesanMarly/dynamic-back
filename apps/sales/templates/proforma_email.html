@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Proforma Invoice {{ so.order_number }}</title>
+</head>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#111827;">
+
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;padding:32px 16px;">
+  <tr><td align="center">
+  <table width="860" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);max-width:860px;">
+
+    <!-- ── Company row ── -->
+    <tr>
+      <td style="padding:28px 40px 16px;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <!-- Logo circle -->
+            <td width="64" valign="top">
+              <div style="width:64px;height:64px;border-radius:50%;background:#C17327;text-align:center;line-height:64px;font-size:28px;font-weight:800;color:#ffffff;">
+                {{ company_initial }}
+              </div>
+            </td>
+            <!-- Company info -->
+            <td align="right" valign="top" style="padding-left:12px;">
+              <p style="margin:0 0 4px;font-size:15px;font-weight:700;color:#C17327;">{{ company_name }}</p>
+              {% for line in company_address_lines %}
+              <p style="margin:0;font-size:11px;color:#6B7280;line-height:1.6;">{{ line }}</p>
+              {% endfor %}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── PROFORMA INVOICE banner ── -->
+    <tr>
+      <td style="padding:8px 40px;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="border-top:1px solid #E5E7EB;"></td>
+            <td style="padding:0 16px;white-space:nowrap;font-size:18px;font-weight:800;letter-spacing:4px;color:#111827;text-align:center;">PROFORMA INVOICE</td>
+            <td style="border-top:1px solid #E5E7EB;"></td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── Bill To + Invoice Details ── -->
+    <tr>
+      <td style="padding:16px 40px 24px;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr valign="top">
+            <!-- Bill To / Ship To -->
+            <td width="50%" style="padding-right:20px;">
+              <p style="margin:0 0 6px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;">Bill To</p>
+              <p style="margin:0 0 2px;font-size:14px;font-weight:700;color:#111827;">{{ so.customer_name }}</p>
+              {% if so.customer_code %}<p style="margin:0 0 4px;font-size:11px;color:#6B7280;">{{ so.customer_code }}</p>{% endif %}
+              {% for line in billing_address_lines %}
+              <p style="margin:0;font-size:11px;color:#6B7280;line-height:1.6;">{{ line }}</p>
+              {% endfor %}
+              <p style="margin:12px 0 6px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;">Ship To</p>
+              <p style="margin:0 0 2px;font-size:13px;font-weight:600;color:#111827;">{{ so.customer_name }}</p>
+              {% for line in shipping_address_lines %}
+              <p style="margin:0;font-size:11px;color:#6B7280;line-height:1.6;">{{ line }}</p>
+              {% empty %}
+              {% for line in billing_address_lines %}
+              <p style="margin:0;font-size:11px;color:#6B7280;line-height:1.6;">{{ line }}</p>
+              {% endfor %}
+              {% endfor %}
+            </td>
+            <!-- Invoice detail table -->
+            <td width="50%">
+              <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;">
+                <tr>
+                  <td style="background:#F3F4F6;color:#374151;font-weight:700;padding:7px 12px;border:1px solid #E5E7EB;white-space:nowrap;">Invoice #</td>
+                  <td style="padding:7px 12px;border:1px solid #E5E7EB;"><strong>{{ so.order_number }}</strong></td>
+                </tr>
+                <tr>
+                  <td style="background:#F3F4F6;color:#374151;font-weight:700;padding:7px 12px;border:1px solid #E5E7EB;">Invoice Date</td>
+                  <td style="padding:7px 12px;border:1px solid #E5E7EB;">{{ so.order_date }}</td>
+                </tr>
+                <tr>
+                  <td style="background:#F3F4F6;color:#374151;font-weight:700;padding:7px 12px;border:1px solid #E5E7EB;">Status</td>
+                  <td style="padding:7px 12px;border:1px solid #E5E7EB;">{{ so.status_display }}</td>
+                </tr>
+                <tr>
+                  <td style="background:#F3F4F6;color:#374151;font-weight:700;padding:7px 12px;border:1px solid #E5E7EB;">Due Date</td>
+                  <td style="padding:7px 12px;border:1px solid #E5E7EB;">{{ so.delivery_date|default:"—" }}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── Divider ── -->
+    <tr><td style="border-top:1px solid #E5E7EB;"></td></tr>
+
+    <!-- ── Items table ── -->
+    <tr>
+      <td style="padding:0;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#F3F4F6;">
+              <th style="padding:9px 8px 9px 40px;text-align:left;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">#</th>
+              <th style="padding:9px 8px;text-align:left;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">Item &amp; Description</th>
+              <th style="padding:9px 8px;text-align:left;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">Variant</th>
+              <th style="padding:9px 8px;text-align:right;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">Qty</th>
+              <th style="padding:9px 8px;text-align:right;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">UOM</th>
+              <th style="padding:9px 8px;text-align:right;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">Rate</th>
+              <th style="padding:9px 40px 9px 8px;text-align:right;font-weight:700;color:#374151;border-bottom:1px solid #E5E7EB;">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in so.items %}
+            <tr style="background:{% cycle '#ffffff' '#FAFBFC' %};border-bottom:1px solid #F1F5F9;">
+              <td style="padding:9px 8px 9px 40px;color:#9CA3AF;">{{ forloop.counter }}</td>
+              <td style="padding:9px 8px;">
+                <strong style="color:#111827;">{{ item.item_name }}</strong>
+                {% if item.item_code %}<br><span style="font-size:10px;color:#9CA3AF;">{{ item.item_code }}</span>{% endif %}
+              </td>
+              <td style="padding:9px 8px;color:#6B7280;">{{ item.item_variant_name|default:"—" }}</td>
+              <td style="padding:9px 8px;text-align:right;font-weight:600;font-family:monospace;">{{ item.quantity }}</td>
+              <td style="padding:9px 8px;text-align:right;color:#6B7280;">{{ item.uom_code }}</td>
+              <td style="padding:9px 8px;text-align:right;font-family:monospace;color:#374151;">{{ item.rate }}</td>
+              <td style="padding:9px 40px 9px 8px;text-align:right;font-weight:700;font-family:monospace;">{{ item.amount }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── Totals ── -->
+    <tr>
+      <td style="padding:16px 40px;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr><td></td>
+          <td width="340">
+            <!-- Sub Total -->
+            <table width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;">
+              <tr>
+                <td style="padding:4px 0;color:#6B7280;">Sub Total</td>
+                <td style="padding:4px 0;text-align:right;font-family:monospace;">&#8377; {{ so.total_amount }}</td>
+              </tr>
+              {% for tl in tax_lines %}
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;">{{ tl.name }} ({{ tl.rate }}%)</td>
+                <td style="padding:3px 0;text-align:right;font-family:monospace;">{{ tl.computed_amount }}</td>
+              </tr>
+              {% endfor %}
+              {% for ch in so.charges %}
+              <tr>
+                <td style="padding:3px 0;color:#6B7280;">{{ ch.name }}{% if ch.calculation_type == 'percentage' %} ({{ ch.rate }}%){% endif %}</td>
+                <td style="padding:3px 0;text-align:right;font-family:monospace;{% if ch.charge_type == 'deduction' %}color:#DC2626;{% endif %}">{{ ch.amount }}</td>
+              </tr>
+              {% endfor %}
+              <tr><td colspan="2" style="border-top:1px solid #E5E7EB;padding-top:6px;"></td></tr>
+              <!-- Grand Total -->
+              <tr>
+                <td colspan="2">
+                  <table width="100%" cellpadding="0" cellspacing="0">
+                    <tr style="background:#F3F4F6;">
+                      <td style="padding:10px 14px;font-size:14px;font-weight:800;border-radius:4px 0 0 4px;">Grand Total</td>
+                      <td style="padding:10px 14px;text-align:right;font-size:14px;font-weight:800;font-family:monospace;border-radius:0 4px 4px 0;">&#8377; {{ so.grand_total }}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <!-- Amount in Words -->
+              <tr>
+                <td colspan="2" style="padding-top:8px;">
+                  <div style="padding:6px 10px;background:#FAFAFA;border:1px dashed #D1D5DB;border-radius:4px;font-size:11px;color:#6B7280;font-style:italic;">
+                    {{ grand_total_words }}
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td></tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── Personal Note + Terms & Conditions ── -->
+    {% if note or so.remarks_customer %}
+    <tr><td style="border-top:1px solid #E5E7EB;"></td></tr>
+    <tr>
+      <td style="padding:16px 40px 20px;">
+        <p style="margin:0 0 12px;font-size:11px;color:#6B7280;">Thanks for your business.</p>
+        {% if note %}
+        <div style="background:#FFFBEB;border-left:4px solid #C17327;padding:12px 16px;border-radius:0 4px 4px 0;margin-bottom:16px;">
+          <p style="margin:0 0 4px;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#92400E;">Message</p>
+          <p style="margin:0;font-size:13px;color:#374151;line-height:1.7;white-space:pre-wrap;">{{ note }}</p>
+        </div>
+        {% endif %}
+        {% if so.remarks_customer %}
+        <p style="margin:0 0 4px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;">Terms &amp; Conditions</p>
+        <p style="margin:0;font-size:12px;color:#374151;line-height:1.7;">{{ so.remarks_customer }}</p>
+        {% endif %}
+      </td>
+    </tr>
+    {% endif %}
+
+    <!-- ── Created / Approved ── -->
+    <tr><td style="border-top:1px solid #E5E7EB;"></td></tr>
+    <tr>
+      <td style="padding:16px 40px 20px;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="font-size:11px;">
+          <tr valign="top">
+            <td width="50%" style="padding-right:20px;">
+              <p style="margin:0 0 6px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;">Created By</p>
+              <p style="margin:0 0 2px;font-weight:600;color:#374151;">{{ so.created_by_name|default:"—" }}</p>
+              {% if so.created_at %}<p style="margin:0;color:#6B7280;">{{ so.created_at }}</p>{% endif %}
+            </td>
+            <td width="50%">
+              <p style="margin:0 0 6px;font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#9CA3AF;">Approved By</p>
+              <p style="margin:0 0 2px;font-weight:600;color:#374151;">{{ so.approved_by_name|default:"—" }}</p>
+              {% if so.approved_at %}<p style="margin:0;color:#6B7280;">{{ so.approved_at }}</p>{% endif %}
+              {% if so.approval_remarks %}<p style="margin:4px 0 0;color:#6B7280;font-style:italic;">"{{ so.approval_remarks }}"</p>{% endif %}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- ── Footer ── -->
+    <tr>
+      <td style="background:#F8FAFC;padding:10px 40px;border-top:1px solid #F3F4F6;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="font-size:10px;color:#9CA3AF;">This is a system-generated Proforma Invoice.</td>
+            <td align="right" style="font-size:10px;color:#CBD5E1;">{{ so.order_number }} · {{ so.customer_name }}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+  </table>
+  </td></tr>
+</table>
+
+</body>
+</html>

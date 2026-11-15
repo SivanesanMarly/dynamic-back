@@ -1,0 +1,14 @@
+Django==5.2.7
+djangorestframework==3.14.0
+djangorestframework-simplejwt==5.2.2
+mysqlclient
+django-cors-headers==3.14.0
+django-filter==23.5
+Pillow
+python-decouple==3.8
+openpyxl==3.1.2
+
+# Caching & async task queue
+django-redis==5.4.0
+celery==5.3.4
+redis==5.0.1

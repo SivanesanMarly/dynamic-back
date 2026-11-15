@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Purchase Order {{ po.order_number }}</title>
+</head>
+
+<body style="font-family: Arial, sans-serif; font-size:14px; color:#333;">
+
+<table width="100%" cellpadding="0" cellspacing="0">
+<tr>
+<td align="center">
+
+<table width="800" cellpadding="10" cellspacing="0" style="border:1px solid #ddd;">
+
+    <!-- HEADER -->
+    <tr>
+        <td>
+            <table width="100%">
+                <tr>
+                    <td>
+                        {% if po.company.logo %}
+                            <img src="{{ po.company.logo }}" style="height:60px;"><br>
+                        {% endif %}
+
+                        <strong>{{ po.company.name }}</strong><br>
+                        {{ po.company.billing_address.address_line1 }}<br>
+
+                        {% if po.company.billing_address.address_line2 %}
+                            {{ po.company.billing_address.address_line2 }}<br>
+                        {% endif %}
+
+                        {{ po.company.billing_address.city }},
+                        {{ po.company.billing_address.state }},
+                        {{ po.company.billing_address.country }} -
+                        {{ po.company.billing_address.postal_code }}<br>
+
+                        {% if po.company.billing_address.gst_no %}
+                            <strong>GST:</strong> {{ po.company.billing_address.gst_no }}
+                        {% endif %}
+                    </td>
+
+                    <td align="right">
+                        <span style="font-size:22px; color:#777;">PO</span><br>
+                        <strong style="font-size:20px;">
+                            {{ po.id }}_{{ po.order_number }}
+                        </strong><br><br>
+
+                        <strong>Date:</strong><br>
+                        {{ po.order_date }}
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    <!-- TITLE -->
+    <tr>
+        <td align="center">
+            <h2 style="margin:0; color:#555;">PURCHASE ORDER</h2>
+        </td>
+    </tr>
+
+    <!-- BILLING / SHIPPING -->
+    <tr>
+        <td>
+            <table width="100%">
+                <tr>
+
+                    <!-- VENDOR -->
+                    <td width="50%" valign="top">
+                        <strong>Vendor</strong><br><br>
+
+                        <strong>{{ po.billing_address_detail.name }}</strong><br>
+                        {{ po.billing_address_detail.address_line1 }}<br>
+
+                        {% if po.billing_address_detail.address_line2 %}
+                            {{ po.billing_address_detail.address_line2 }}<br>
+                        {% endif %}
+
+                        {{ po.billing_address_detail.city }},
+                        {{ po.billing_address_detail.state }},
+                        {{ po.billing_address_detail.country }} -
+                        {{ po.billing_address_detail.postal_code }}<br>
+
+                        {% if po.billing_address_detail.gst_no %}
+                            <strong>GST:</strong> {{ po.billing_address_detail.gst_no }}
+                        {% endif %}
+                    </td>
+
+                    <!-- SHIP TO -->
+                    <td width="50%" valign="top">
+                        <strong>Ship To</strong><br><br>
+
+                        <strong>{{ po.shipping_address_detail.name }}</strong><br>
+                        {{ po.shipping_address_detail.address_line1 }}<br>
+
+                        {% if po.shipping_address_detail.address_line2 %}
+                            {{ po.shipping_address_detail.address_line2 }}<br>
+                        {% endif %}
+
+                        {{ po.shipping_address_detail.city }},
+                        {{ po.shipping_address_detail.state }},
+                        {{ po.shipping_address_detail.country }} -
+                        {{ po.shipping_address_detail.postal_code }}<br>
+
+                        {% if po.shipping_address_detail.gst_no %}
+                            <strong>GST:</strong> {{ po.shipping_address_detail.gst_no }}
+                        {% endif %}
+                    </td>
+
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    <!-- STATUS -->
+    <tr>
+        <td>
+            <strong>Status:</strong> {{ po.status }}
+        </td>
+    </tr>
+
+    <!-- ITEMS -->
+    <tr>
+        <td>
+            <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
+                <thead>
+                    <tr style="background:#f2f2f2;">
+                        <th>#</th>
+                        <th align="left">Product</th>
+                        <th align="right">Qty</th>
+                        <th align="right">UOM</th>
+                        <th align="right">Rate</th>
+                        <th align="right">Amount</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                {% for item in po.items %}
+                    <tr>
+                        <td>{{ forloop.counter }}</td>
+
+                        <td>
+                            {{ item.product_detail.name }}<br>
+
+                            {% if item.product_detail.latest_image %}
+                                <img
+                                    src="{{ item.product_detail.latest_image.thumbnail|default:item.product_detail.latest_image.image }}"
+                                    style="max-height:70px; margin-top:5px;"
+                                >
+                            {% else %}
+                                <span style="font-size:12px; color:#888;">No Image</span>
+                            {% endif %}
+                        </td>
+
+                        <td align="right">{{ item.quantity }}</td>
+                        <td align="right">{{ item.uom_detail.name }}</td>
+                        <td align="right">{{ item.rate }}</td>
+                        <td align="right">{{ item.amount }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </td>
+    </tr>
+
+    <!-- DELIVERY SCHEDULE -->
+    <tr>
+        <td>
+            <h3 style="margin-bottom:5px;">Delivery Schedule</h3>
+
+            <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;">
+                <tr style="background:#f2f2f2;">
+                    <th>#</th>
+                    <th align="left">Product</th>
+                    <th align="left">Delivery Date</th>
+                    <th align="right">Qty</th>
+                    <th align="left">Remarks</th>
+                </tr>
+
+                {% for item in po.items %}
+                    {% for sch in item.delivery_schedules %}
+                    <tr>
+                        <td>{{ forloop.parentloop.counter }}.{{ forloop.counter }}</td>
+                        <td>{{ item.product_detail.name }}</td>
+                        <td>{{ sch.expected_date|default:"—" }}</td>
+                        <td align="right">{{ sch.quantity }}</td>
+                        <td>{{ sch.remarks|default:"—" }}</td>
+                    </tr>
+                    {% endfor %}
+                {% endfor %}
+
+                {% if po.items|length == 0 %}
+                <tr>
+                    <td colspan="5" align="center">No delivery schedules available</td>
+                </tr>
+                {% endif %}
+            </table>
+        </td>
+    </tr>
+
+    <!-- REMARKS -->
+    {% if po.remarks %}
+    <tr>
+        <td>
+            <strong>Remarks</strong><br>
+            {{ po.remarks }}
+        </td>
+    </tr>
+    {% endif %}
+
+</table>
+
+</td>
+</tr>
+</table>
+
+</body>
+</html>
