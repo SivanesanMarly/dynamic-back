@@ -3,15 +3,6 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Django migrations
-*/migrations/*.pyc
-*/migrations/*.py[cod]
-*/migrations/__pycache__/
-
-# Django static and media files
-staticfiles/
-media/
-
 # Environment variables
 .env
 .env.*    # any other env files
