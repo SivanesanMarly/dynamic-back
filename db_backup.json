@@ -310,7 +310,7 @@
 {
   "model": "users.user",
   "fields": {
-    "password": "pbkdf2_sha256$1000000$XURL5LMLZxdtQ0BsO4139e$P07SUBijakba/9qMlm0H5lTEU/5ke+XEeG4PSJ/eBfM=",
+    "password": "pbkdf2_sha256$1000000$Be8E8S5cpgoX4okaZ99lyo$aR38217MitRWsXeNBN9nVuGNQLxEbqdvMexVD/oCtf8=",
     "last_login": null,
     "is_superuser": false,
     "username": "user2",
@@ -324,7 +324,7 @@
     "deleted_at": null,
     "deleted_by": null,
     "created_at": "2026-01-17T08:57:38.413Z",
-    "updated_at": "2026-04-29T11:31:46.353Z",
+    "updated_at": "2026-12-22T16:43:29.321Z",
     "created_by": null,
     "updated_by": null,
     "groups": [],
@@ -334,7 +334,7 @@
 {
   "model": "users.user",
   "fields": {
-    "password": "pbkdf2_sha256$1000000$nGVgHfT09UOMZa3uJPFkfZ$5cy7P9B+mGHYL5uwpDEgA4ZdwqrZsm6BJwMmPffYUFE=",
+    "password": "pbkdf2_sha256$1000000$tL4mHZP8OBwmj0I2bVjTMT$1/ZMpOw5aFsTUqe/MPreCFzEvaZCMjmmi/XaT9klSKs=",
     "last_login": null,
     "is_superuser": false,
     "username": "user1",
@@ -348,7 +348,7 @@
     "deleted_at": null,
     "deleted_by": null,
     "created_at": "2026-04-06T15:05:29.952Z",
-    "updated_at": "2026-04-29T11:38:40.639Z",
+    "updated_at": "2026-12-22T16:46:12.092Z",
     "created_by": null,
     "updated_by": null,
     "groups": [],
@@ -373,6 +373,294 @@
     "deleted_by": null,
     "created_at": "2026-04-24T14:35:08.265Z",
     "updated_at": "2026-04-24T14:45:29.152Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$oBzlSu9YFWIKsdQDc0q7r9$k68aWvWPcmX4c+140Jid9g6GeNw3Lg7Hk7hMnPpOpZE=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.sales",
+    "first_name": "Sales",
+    "last_name": "User",
+    "email": "dc.sales@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:12.706Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.707Z",
+    "updated_at": "2026-12-22T16:46:41.130Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$5UcEcg8rTBpGx4BQK4qLB0$ZeBvQx4CPQwBX207bGrW+yrJ/revLlW4LqwTB/OpaVo=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.warehouse",
+    "first_name": "Warehouse",
+    "last_name": "User",
+    "email": "dc.warehouse@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:13.581Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:13.581Z",
+    "updated_at": "2026-12-22T16:47:08.513Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$siMBKBy8HXqfBWMIWzwUSP$VdMomFS5FbzU+Fkk9Q6F/wf4mJaNNzZtFTC8k8xxmkw=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.production",
+    "first_name": "Production",
+    "last_name": "User",
+    "email": "dc.production@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:14.337Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:14.338Z",
+    "updated_at": "2026-12-22T16:47:34.684Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$1SXWKXomz56FTDM6TCUnDz$QklFZMKGs6t8Ld7bYUMIrPlSA6Z/q6sUoT2Dhy+BuP8=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.jobwork",
+    "first_name": "Job Work",
+    "last_name": "User",
+    "email": "dc.jobwork@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:15.102Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:15.103Z",
+    "updated_at": "2026-12-22T16:48:21.530Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$yTi18y6u7KIePSsGAdmNGk$ycqWGT8vjA42y7AXnJrGd0XxJlsZkM0RHBMdCGHSydM=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.accounts",
+    "first_name": "Accounts",
+    "last_name": "User",
+    "email": "dc.accounts@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:15.832Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:15.832Z",
+    "updated_at": "2026-12-22T16:49:11.628Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$YphY63xmEnJPZldetRg4zt$2Qcd1pIhk3BAjv4oQc04rHEmTDQAHWFEniowmOaKsC8=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "dc.viewer",
+    "first_name": "Viewer",
+    "last_name": "User",
+    "email": "dc.viewer@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:16.572Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:16.573Z",
+    "updated_at": "2026-12-22T16:49:39.706Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$dIXddDzChmvGIE3QAOgY6C$ZjYOi2AqWCTb2qZdyJ3Rjht17BUzK/ITtv2+VtxFUDE=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.sales",
+    "first_name": "Sales",
+    "last_name": "User",
+    "email": "company2.sales@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:17.330Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.330Z",
+    "updated_at": "2026-12-22T16:33:17.330Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$PeTZ4SdglTrF48PvsLfaKT$L2CGCfKn3dKfzGHemVbu5Fl17tQVq1GqUPe3Z2uGjaY=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.warehouse",
+    "first_name": "Warehouse",
+    "last_name": "User",
+    "email": "company2.warehouse@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:18.067Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:18.067Z",
+    "updated_at": "2026-12-22T16:33:18.067Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$rZ8da92oEXeGt83kDUskYV$Ei3wNBdb4eg/IdbY3TH/efUKvn0VmKdci2SuY3G2oTQ=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.production",
+    "first_name": "Production",
+    "last_name": "User",
+    "email": "company2.production@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:18.855Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:18.856Z",
+    "updated_at": "2026-12-22T16:33:18.856Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$MUWzLBF7lAtpR9mm8zDtbo$hU2UneuHAFZQUTwn7fl1gSqn54le5j8qaWTjSX3QGIU=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.jobwork",
+    "first_name": "Job Work",
+    "last_name": "User",
+    "email": "company2.jobwork@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:19.592Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:19.593Z",
+    "updated_at": "2026-12-22T16:33:19.593Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$cCYIz5SdPPrZ5bAynGNb75$UA6NsN2VPWT29EiDxjQvt+nyvW1U4yfZzAt6IjY0+Rc=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.accounts",
+    "first_name": "Accounts",
+    "last_name": "User",
+    "email": "company2.accounts@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:20.329Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:20.329Z",
+    "updated_at": "2026-12-22T16:33:20.329Z",
+    "created_by": null,
+    "updated_by": null,
+    "groups": [],
+    "user_permissions": []
+  }
+},
+{
+  "model": "users.user",
+  "fields": {
+    "password": "pbkdf2_sha256$1000000$1pLwQ59WgculuqZwvoTk6b$vme0orC6fikfeAX91wEL42PMuJO5l0Gqc//BV5CJE+o=",
+    "last_login": null,
+    "is_superuser": false,
+    "username": "company2.viewer",
+    "first_name": "Viewer",
+    "last_name": "User",
+    "email": "company2.viewer@example.invalid",
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "2026-12-22T16:33:21.067Z",
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:21.067Z",
+    "updated_at": "2026-12-22T16:33:21.067Z",
     "created_by": null,
     "updated_by": null,
     "groups": [],
@@ -438,14 +726,128 @@
 },
 {
   "model": "users.usercompany",
-  "pk": 30,
+  "pk": 45,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:31:46.391Z",
-    "updated_at": "2026-04-29T11:31:46.391Z",
+    "created_at": "2026-12-22T16:33:18.062Z",
+    "updated_at": "2026-12-22T16:33:18.062Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.sales"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 46,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:18.850Z",
+    "updated_at": "2026-12-22T16:33:18.850Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.warehouse"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 47,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:19.586Z",
+    "updated_at": "2026-12-22T16:33:19.586Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.production"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 48,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:20.324Z",
+    "updated_at": "2026-12-22T16:33:20.324Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.jobwork"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 49,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:21.061Z",
+    "updated_at": "2026-12-22T16:33:21.061Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.accounts"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 50,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:21.791Z",
+    "updated_at": "2026-12-22T16:33:21.791Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.viewer"
+    ],
+    "company": 2,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 51,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:43:29.356Z",
+    "updated_at": "2026-12-22T16:43:29.356Z",
     "created_by": null,
     "updated_by": null,
     "user": [
@@ -457,14 +859,33 @@
 },
 {
   "model": "users.usercompany",
-  "pk": 31,
+  "pk": 52,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:38:40.681Z",
-    "updated_at": "2026-04-29T11:38:40.681Z",
+    "created_at": "2026-12-22T16:46:12.136Z",
+    "updated_at": "2026-12-22T16:46:12.136Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "user1"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 53,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:46:12.141Z",
+    "updated_at": "2026-12-22T16:46:12.141Z",
     "created_by": null,
     "updated_by": null,
     "user": [
@@ -476,18 +897,113 @@
 },
 {
   "model": "users.usercompany",
-  "pk": 32,
+  "pk": 54,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:38:40.692Z",
-    "updated_at": "2026-04-29T11:38:40.692Z",
+    "created_at": "2026-12-22T16:46:41.172Z",
+    "updated_at": "2026-12-22T16:46:41.172Z",
     "created_by": null,
     "updated_by": null,
     "user": [
-      "user1"
+      "dc.sales"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 55,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:47:08.550Z",
+    "updated_at": "2026-12-22T16:47:08.550Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.warehouse"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 56,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:47:34.706Z",
+    "updated_at": "2026-12-22T16:47:34.706Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.production"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 58,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:48:21.588Z",
+    "updated_at": "2026-12-22T16:48:21.588Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.jobwork"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 60,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:49:11.652Z",
+    "updated_at": "2026-12-22T16:49:11.652Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.accounts"
+    ],
+    "company": 1,
+    "is_owner": false
+  }
+},
+{
+  "model": "users.usercompany",
+  "pk": 61,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:49:39.731Z",
+    "updated_at": "2026-12-22T16:49:39.731Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.viewer"
     ],
     "company": 1,
     "is_owner": false
@@ -531,14 +1047,122 @@
 },
 {
   "model": "users.userrole",
-  "pk": 11,
+  "pk": 26,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:31:46.408Z",
-    "updated_at": "2026-04-29T11:31:46.408Z",
+    "created_at": "2026-12-22T16:33:18.065Z",
+    "updated_at": "2026-12-22T16:33:18.065Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.sales"
+    ],
+    "role": 21
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 27,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:18.852Z",
+    "updated_at": "2026-12-22T16:33:18.852Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.warehouse"
+    ],
+    "role": 22
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 28,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:19.590Z",
+    "updated_at": "2026-12-22T16:33:19.590Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.production"
+    ],
+    "role": 23
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 29,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:20.326Z",
+    "updated_at": "2026-12-22T16:33:20.326Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.jobwork"
+    ],
+    "role": 24
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 30,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:21.064Z",
+    "updated_at": "2026-12-22T16:33:21.065Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.accounts"
+    ],
+    "role": 25
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 31,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:21.794Z",
+    "updated_at": "2026-12-22T16:33:21.794Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "company2.viewer"
+    ],
+    "role": 26
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 32,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:43:29.363Z",
+    "updated_at": "2026-12-22T16:43:29.363Z",
     "created_by": null,
     "updated_by": null,
     "user": [
@@ -549,14 +1173,14 @@
 },
 {
   "model": "users.userrole",
-  "pk": 12,
+  "pk": 33,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:38:40.697Z",
-    "updated_at": "2026-04-29T11:38:40.697Z",
+    "created_at": "2026-12-22T16:46:12.148Z",
+    "updated_at": "2026-12-22T16:46:12.148Z",
     "created_by": null,
     "updated_by": null,
     "user": [
@@ -567,20 +1191,128 @@
 },
 {
   "model": "users.userrole",
-  "pk": 13,
+  "pk": 34,
   "fields": {
     "is_active": true,
     "is_deleted": false,
     "deleted_at": null,
     "deleted_by": null,
-    "created_at": "2026-04-29T11:38:40.701Z",
-    "updated_at": "2026-04-29T11:38:40.701Z",
+    "created_at": "2026-12-22T16:46:12.152Z",
+    "updated_at": "2026-12-22T16:46:12.152Z",
     "created_by": null,
     "updated_by": null,
     "user": [
       "user1"
     ],
     "role": 4
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 35,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:46:41.179Z",
+    "updated_at": "2026-12-22T16:46:41.179Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.sales"
+    ],
+    "role": 15
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 36,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:47:08.557Z",
+    "updated_at": "2026-12-22T16:47:08.557Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.warehouse"
+    ],
+    "role": 16
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 37,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:47:34.714Z",
+    "updated_at": "2026-12-22T16:47:34.714Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.production"
+    ],
+    "role": 17
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 39,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:48:21.596Z",
+    "updated_at": "2026-12-22T16:48:21.596Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.jobwork"
+    ],
+    "role": 18
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 41,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:49:11.659Z",
+    "updated_at": "2026-12-22T16:49:11.659Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.accounts"
+    ],
+    "role": 19
+  }
+},
+{
+  "model": "users.userrole",
+  "pk": 42,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:49:39.738Z",
+    "updated_at": "2026-12-22T16:49:39.738Z",
+    "created_by": null,
+    "updated_by": null,
+    "user": [
+      "dc.viewer"
+    ],
+    "role": 20
   }
 },
 {
@@ -729,78 +1461,6 @@
 },
 {
   "model": "product.productimage",
-  "pk": 1,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-03-19T09:38:41.086Z",
-    "deleted_by": null,
-    "created_at": "2026-03-19T07:55:30.101Z",
-    "updated_at": "2026-03-19T07:55:30.101Z",
-    "created_by": null,
-    "updated_by": null,
-    "product": 1,
-    "image": "",
-    "thumbnail": "",
-    "caption": "Item 1",
-    "image_size": null,
-    "uploaded_by": [
-      "admin"
-    ],
-    "uploaded_at": "2026-03-19T07:55:30.101Z"
-  }
-},
-{
-  "model": "product.productimage",
-  "pk": 2,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-03-19T09:38:26.763Z",
-    "deleted_by": null,
-    "created_at": "2026-03-19T09:04:42.008Z",
-    "updated_at": "2026-03-19T09:04:42.008Z",
-    "created_by": null,
-    "updated_by": null,
-    "product": 1,
-    "image": "",
-    "thumbnail": "",
-    "caption": "Item 1",
-    "image_size": null,
-    "uploaded_by": [
-      "admin"
-    ],
-    "uploaded_at": "2026-03-19T09:04:42.009Z"
-  }
-},
-{
-  "model": "product.productimage",
-  "pk": 3,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-03-19T09:36:27.497Z",
-    "deleted_by": null,
-    "created_at": "2026-03-19T09:04:42.300Z",
-    "updated_at": "2026-03-19T09:04:42.300Z",
-    "created_by": null,
-    "updated_by": null,
-    "product": 1,
-    "image": "",
-    "thumbnail": "",
-    "caption": "Item 1",
-    "image_size": null,
-    "uploaded_by": [
-      "admin"
-    ],
-    "uploaded_at": "2026-03-19T09:04:42.300Z"
-  }
-},
-{
-  "model": "product.productimage",
   "pk": 4,
   "fields": {
     "company": 1,
@@ -869,30 +1529,6 @@
       "admin"
     ],
     "uploaded_at": "2026-03-19T09:19:51.284Z"
-  }
-},
-{
-  "model": "product.productimage",
-  "pk": 7,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-03-19T09:39:03.266Z",
-    "deleted_by": null,
-    "created_at": "2026-03-19T09:22:39.994Z",
-    "updated_at": "2026-03-19T09:22:39.994Z",
-    "created_by": null,
-    "updated_by": null,
-    "product": 5,
-    "image": "product_images/earth-planet-with-cartoon-characters_1308-130150.avif",
-    "thumbnail": "product_images/thumbnails/thumb_earth-planet-with-cartoon-characters_1308-130150.avif",
-    "caption": "",
-    "image_size": 43460,
-    "uploaded_by": [
-      "admin"
-    ],
-    "uploaded_at": "2026-03-19T09:22:39.999Z"
   }
 },
 {
@@ -2155,52 +2791,6 @@
       "admin"
     ],
     "approved_at": "2026-01-19T03:23:23.885Z",
-    "approval_remarks": "",
-    "financial_year": null
-  }
-},
-{
-  "model": "purchases.purchaseorder",
-  "pk": 6,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-01-24T14:43:53.376Z",
-    "deleted_by": null,
-    "created_at": "2026-01-20T15:55:33.896Z",
-    "updated_at": "2026-01-24T14:16:31.444Z",
-    "created_by": null,
-    "updated_by": null,
-    "supplier": 1,
-    "order_number": "53543",
-    "order_date": "2026-01-20",
-    "expected_delivery": null,
-    "status": "approved",
-    "source": "manual",
-    "source_sales_order": null,
-    "source_proforma_invoice": null,
-    "remarks": "",
-    "billing_name": "",
-    "billing_address_line1": "",
-    "billing_address_line2": "",
-    "billing_city": "",
-    "billing_state": "",
-    "billing_country": "",
-    "billing_postal_code": "",
-    "billing_gst_no": "",
-    "shipping_name": "",
-    "shipping_address_line1": "",
-    "shipping_address_line2": "",
-    "shipping_city": "",
-    "shipping_state": "",
-    "shipping_country": "",
-    "shipping_postal_code": "",
-    "shipping_gst_no": "",
-    "approved_by": [
-      "admin"
-    ],
-    "approved_at": "2026-01-24T14:16:31.439Z",
     "approval_remarks": "",
     "financial_year": null
   }
@@ -13433,438 +14023,6 @@
 },
 {
   "model": "bom.bomitem",
-  "pk": 3,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:36:42.930Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-20T12:41:31.981Z",
-    "updated_at": "2026-05-20T12:41:31.981Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 4,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:36:42.930Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-20T12:41:31.981Z",
-    "updated_at": "2026-05-20T12:41:31.981Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "20.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 5,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:37:54.699Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:36:42.943Z",
-    "updated_at": "2026-05-22T10:36:42.943Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 6,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:37:54.699Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:36:42.944Z",
-    "updated_at": "2026-05-22T10:36:42.944Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "20.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 7,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:45:28.840Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:37:54.718Z",
-    "updated_at": "2026-05-22T10:37:54.718Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 8,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:45:28.840Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:37:54.718Z",
-    "updated_at": "2026-05-22T10:37:54.718Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 9,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:46:08.358Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:45:28.851Z",
-    "updated_at": "2026-05-22T10:45:28.851Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 10,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:46:08.358Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:45:28.851Z",
-    "updated_at": "2026-05-22T10:45:28.851Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 11,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:57:06.122Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:46:08.367Z",
-    "updated_at": "2026-05-22T10:46:08.367Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 12,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-22T10:57:06.122Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:46:08.367Z",
-    "updated_at": "2026-05-22T10:46:08.367Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 13,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:08:46.269Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:57:06.141Z",
-    "updated_at": "2026-05-22T10:57:06.141Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "g",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 14,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:08:46.269Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-22T10:57:06.142Z",
-    "updated_at": "2026-05-22T10:57:06.142Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 15,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:16:14.829Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-26T03:08:46.295Z",
-    "updated_at": "2026-05-26T03:08:46.295Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "kg",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 16,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:16:14.829Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-26T03:08:46.295Z",
-    "updated_at": "2026-05-26T03:08:46.295Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 17,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:17:28.643Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-26T03:16:14.842Z",
-    "updated_at": "2026-05-26T03:16:14.842Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "100.000",
-    "uom": "kg",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 18,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-05-26T03:17:28.643Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-05-26T03:16:14.842Z",
-    "updated_at": "2026-05-26T03:16:14.842Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 2,
-    "raw_material": 2,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
   "pk": 19,
   "fields": {
     "company": 1,
@@ -13915,60 +14073,6 @@
 },
 {
   "model": "bom.bomitem",
-  "pk": 21,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-06-22T16:06:48.879Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-06-22T16:05:08.099Z",
-    "updated_at": "2026-06-22T16:05:08.099Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 3,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 22,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-06-22T16:06:48.879Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-06-22T16:05:08.099Z",
-    "updated_at": "2026-06-22T16:05:08.099Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 3,
-    "raw_material": 3,
-    "supplier": null,
-    "weight_grams": "1.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
   "pk": 23,
   "fields": {
     "company": 1,
@@ -14012,276 +14116,6 @@
     "bom": 3,
     "raw_material": 3,
     "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 25,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-07-01T14:05:51.110Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-06-22T16:07:21.650Z",
-    "updated_at": "2026-06-22T16:07:21.650Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 26,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-07-01T14:05:51.110Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-06-22T16:07:21.651Z",
-    "updated_at": "2026-06-22T16:07:21.651Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 3,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 27,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T08:45:23.085Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-07-01T14:05:51.125Z",
-    "updated_at": "2026-07-01T14:05:51.125Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 28,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T08:45:23.085Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-07-01T14:05:51.125Z",
-    "updated_at": "2026-07-01T14:05:51.125Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 3,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 29,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:04:32.982Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T08:45:23.102Z",
-    "updated_at": "2026-10-06T08:45:23.102Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 1,
-    "supplier": 2,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 30,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:04:32.982Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T08:45:23.102Z",
-    "updated_at": "2026-10-06T08:45:23.102Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 3,
-    "supplier": 1,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 31,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:05:41.574Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T09:04:32.995Z",
-    "updated_at": "2026-10-06T09:04:32.995Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 1,
-    "supplier": 1,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 32,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:05:41.574Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T09:04:32.995Z",
-    "updated_at": "2026-10-06T09:04:32.995Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 3,
-    "supplier": 1,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 33,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:09:10.224Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T09:05:41.593Z",
-    "updated_at": "2026-10-06T09:05:41.593Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "First Quality"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 34,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-06T09:09:10.224Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-06T09:05:41.593Z",
-    "updated_at": "2026-10-06T09:05:41.593Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 4,
-    "raw_material": 3,
-    "supplier": 1,
     "weight_grams": "2.000",
     "uom": "pcs",
     "remarks": ""
@@ -14339,60 +14173,6 @@
 },
 {
   "model": "bom.bomitem",
-  "pk": 37,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-16T16:16:28.788Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-08T11:17:45.661Z",
-    "updated_at": "2026-10-08T11:17:45.661Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 5,
-    "raw_material": 1,
-    "supplier": null,
-    "weight_grams": "0.010",
-    "uom": "kg",
-    "remarks": "only First Quality required"
-  }
-},
-{
-  "model": "bom.bomitem",
-  "pk": 38,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-10-16T16:16:28.788Z",
-    "deleted_by": [
-      "admin"
-    ],
-    "created_at": "2026-10-08T11:17:45.661Z",
-    "updated_at": "2026-10-08T11:17:45.661Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": [
-      "admin"
-    ],
-    "bom": 5,
-    "raw_material": 3,
-    "supplier": null,
-    "weight_grams": "2.000",
-    "uom": "pcs",
-    "remarks": ""
-  }
-},
-{
-  "model": "bom.bomitem",
   "pk": 39,
   "fields": {
     "company": 1,
@@ -14439,32 +14219,6 @@
     "weight_grams": "2.000",
     "uom": "pcs",
     "remarks": ""
-  }
-},
-{
-  "model": "delivery.packingbox",
-  "pk": 1,
-  "fields": {
-    "company": 1,
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-06-06T05:13:08.446Z",
-    "deleted_by": null,
-    "created_at": "2026-06-06T05:02:31.297Z",
-    "updated_at": "2026-06-06T05:02:31.297Z",
-    "created_by": [
-      "admin"
-    ],
-    "updated_by": null,
-    "box_number": "BOX202606060001",
-    "barcode": "BOX202606060001",
-    "category": 1,
-    "warehouse": 4,
-    "department": null,
-    "status": "open",
-    "remarks": "",
-    "packed_by": null,
-    "packed_at": null
   }
 },
 {
@@ -16710,6 +16464,664 @@
   }
 },
 {
+  "model": "jobwork.jobworkcategory",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.459Z",
+    "updated_at": "2026-12-11T17:24:39.459Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Weaving",
+    "code": "WEAVING",
+    "sequence": 1,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 2,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.466Z",
+    "updated_at": "2026-12-11T17:24:39.466Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Dyeing",
+    "code": "DYEING",
+    "sequence": 2,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 3,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.471Z",
+    "updated_at": "2026-12-11T17:24:39.471Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Painting & Printing",
+    "code": "PAINT_PRINT",
+    "sequence": 3,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 4,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.477Z",
+    "updated_at": "2026-12-11T17:24:39.477Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Cutting & Assembly",
+    "code": "CUT_ASSEMBLY",
+    "sequence": 4,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 5,
+  "fields": {
+    "company": 2,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.481Z",
+    "updated_at": "2026-12-11T17:24:39.481Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Weaving",
+    "code": "WEAVING",
+    "sequence": 1,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 6,
+  "fields": {
+    "company": 2,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.485Z",
+    "updated_at": "2026-12-11T17:24:39.485Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Dyeing",
+    "code": "DYEING",
+    "sequence": 2,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 7,
+  "fields": {
+    "company": 2,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.490Z",
+    "updated_at": "2026-12-11T17:24:39.490Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Painting & Printing",
+    "code": "PAINT_PRINT",
+    "sequence": 3,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworkcategory",
+  "pk": 8,
+  "fields": {
+    "company": 2,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.497Z",
+    "updated_at": "2026-12-11T17:24:39.497Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "Cutting & Assembly",
+    "code": "CUT_ASSEMBLY",
+    "sequence": 4,
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworktype",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:15:21.475Z",
+    "updated_at": "2026-12-22T16:15:21.475Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "category": 1,
+    "name": "Nylan Weaving",
+    "code": "WEAVE-NYLON",
+    "uom": 5,
+    "default_rate": "0.0000",
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworktype",
+  "pk": 2,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:16:05.825Z",
+    "updated_at": "2026-12-22T16:16:05.825Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "category": 2,
+    "name": "Reactive Dyeing",
+    "code": "DYE-REACTIVE",
+    "uom": 1,
+    "default_rate": "0.6000",
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworktype",
+  "pk": 3,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:16:50.114Z",
+    "updated_at": "2026-12-22T16:16:50.114Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "category": 3,
+    "name": "Screen Printing",
+    "code": "PRINT-SCREEN",
+    "uom": 2,
+    "default_rate": "0.1400",
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworktype",
+  "pk": 4,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:17:35.375Z",
+    "updated_at": "2026-12-22T16:17:35.375Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "category": 4,
+    "name": "Cut & Mount",
+    "code": "CUT-MOUNT",
+    "uom": 2,
+    "default_rate": "0.1400",
+    "description": ""
+  }
+},
+{
+  "model": "jobwork.jobworker",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-12T17:54:22.834Z",
+    "updated_at": "2026-12-22T16:10:42.660Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": [
+      "admin"
+    ],
+    "worker_code": "JWK-0001",
+    "name": "worker1",
+    "contact_person": "klmlkmlkm",
+    "phone": "06379375144",
+    "alternate_phone": "",
+    "email": "sivanesan8113@gmail.com",
+    "address": "71/45\nPillaiyar kovil street\nEdamalai patti pudur",
+    "city": "TIRUCHIRAPPALLI",
+    "state": "Tamil Nadu",
+    "pincode": "620012",
+    "gst_number": "JJJJJJJJJJJJJJJ",
+    "pan_number": "",
+    "bank_name": "",
+    "bank_account_number": "",
+    "bank_ifsc": "",
+    "remarks": "",
+    "categories": [
+      1
+    ]
+  }
+},
+{
+  "model": "jobwork.jobworker",
+  "pk": 2,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-12T17:55:32.489Z",
+    "updated_at": "2026-12-22T16:10:50.263Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": [
+      "admin"
+    ],
+    "worker_code": "JWK-0002",
+    "name": "worker2",
+    "contact_person": "Sivanesan A",
+    "phone": "06379375144",
+    "alternate_phone": "",
+    "email": "sivanesan8113@gmail.com",
+    "address": "71/45\nPillaiyar kovil street\nEdamalai patti pudur",
+    "city": "TIRUCHIRAPPALLI",
+    "state": "Tamil Nadu",
+    "pincode": "620012",
+    "gst_number": "JJJJJJJJJJJJJJJ",
+    "pan_number": "",
+    "bank_name": "",
+    "bank_account_number": "",
+    "bank_ifsc": "",
+    "remarks": "",
+    "categories": [
+      2
+    ]
+  }
+},
+{
+  "model": "jobwork.jobworker",
+  "pk": 3,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-12T17:55:58.596Z",
+    "updated_at": "2026-12-22T16:10:58.419Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": [
+      "admin"
+    ],
+    "worker_code": "JWK-0003",
+    "name": "worker3",
+    "contact_person": "knkjnkjnkj",
+    "phone": "09980122334",
+    "alternate_phone": "",
+    "email": "finance@weavenest.in",
+    "address": "No 42, Industrial Loom Park, Peenya Phase 2",
+    "city": "Bengaluru",
+    "state": "Karnataka",
+    "pincode": "560058",
+    "gst_number": "JJJJJJJJJJJJJJJ",
+    "pan_number": "",
+    "bank_name": "",
+    "bank_account_number": "",
+    "bank_ifsc": "",
+    "remarks": "",
+    "categories": [
+      3
+    ]
+  }
+},
+{
+  "model": "jobwork.jobworker",
+  "pk": 4,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-12T17:56:43.659Z",
+    "updated_at": "2026-12-22T16:11:05.713Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": [
+      "admin"
+    ],
+    "worker_code": "JWK-0004",
+    "name": "worker4",
+    "contact_person": "nknjknknkjnkj",
+    "phone": "06379375144",
+    "alternate_phone": "",
+    "email": "siva@gmail.com",
+    "address": "71/45,Pillayar Kovil street\nE.pudur",
+    "city": "Trichy",
+    "state": "Tamil Nadu",
+    "pincode": "620012",
+    "gst_number": "KKKKKKKKKKKKKKK",
+    "pan_number": "",
+    "bank_name": "",
+    "bank_account_number": "",
+    "bank_ifsc": "",
+    "remarks": "",
+    "categories": [
+      4
+    ]
+  }
+},
+{
+  "model": "jobwork.jobworkerrate",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:21:56.240Z",
+    "updated_at": "2026-12-22T16:21:56.240Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "worker": 1,
+    "job_type": 1,
+    "rate": "100.0000",
+    "effective_date": "2026-12-22",
+    "expiry_date": "2027-12-22",
+    "notes": ""
+  }
+},
+{
+  "model": "jobwork.jobworkerrate",
+  "pk": 2,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:22:22.867Z",
+    "updated_at": "2026-12-22T16:22:22.867Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "worker": 2,
+    "job_type": 2,
+    "rate": "200.0000",
+    "effective_date": "2026-12-22",
+    "expiry_date": "2027-12-22",
+    "notes": ""
+  }
+},
+{
+  "model": "jobwork.jobworkerrate",
+  "pk": 3,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:22:44.156Z",
+    "updated_at": "2026-12-22T16:22:44.156Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "worker": 3,
+    "job_type": 3,
+    "rate": "100.0000",
+    "effective_date": "2026-12-22",
+    "expiry_date": "2027-12-22",
+    "notes": ""
+  }
+},
+{
+  "model": "jobwork.jobworkerrate",
+  "pk": 4,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:23:16.500Z",
+    "updated_at": "2026-12-22T16:23:16.500Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "worker": 4,
+    "job_type": 4,
+    "rate": "100.0000",
+    "effective_date": "2026-12-22",
+    "expiry_date": "2027-12-22",
+    "notes": ""
+  }
+},
+{
+  "model": "jobwork.itemrollspec",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:26:27.477Z",
+    "updated_at": "2026-12-22T16:26:27.477Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "product": 7,
+    "inches_per_roll": "7200.00",
+    "open_end_margin_inches": "1.00",
+    "close_end_margin_inches": "1.50",
+    "extra_percent": "2.00",
+    "remarks": ""
+  }
+},
+{
+  "model": "jobwork.jobworkorder",
+  "pk": 1,
+  "fields": {
+    "company": 1,
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T17:10:10.377Z",
+    "updated_at": "2026-12-22T17:10:10.377Z",
+    "created_by": [
+      "admin"
+    ],
+    "updated_by": null,
+    "order_number": "JWO-2026-0001",
+    "sales_order": 3,
+    "sales_order_item": 4,
+    "product": 7,
+    "uom": 2,
+    "ordered_qty": "20.0000",
+    "qty_from_stock": "0.0000",
+    "qty_for_job_work": "20.0000",
+    "stock_available_at_creation": "0.0000",
+    "delivery_mode": "full",
+    "due_date": "2026-07-09",
+    "status": "pending",
+    "remarks": "",
+    "cancelled_by": null,
+    "cancelled_at": null,
+    "cancel_reason": ""
+  }
+},
+{
+  "model": "jobwork.jobworkstage",
+  "pk": 1,
+  "fields": {
+    "job_order": 1,
+    "category": 1,
+    "sequence": 1,
+    "status": "ready",
+    "planned_qty": "20.0000",
+    "uom": 2,
+    "completed_qty": null,
+    "due_date": null,
+    "notes": "",
+    "started_at": null,
+    "completed_by": null,
+    "completed_at": null,
+    "completion_remarks": "",
+    "skipped_by": null,
+    "skipped_at": null,
+    "skip_reason_type": "",
+    "skip_reason": "",
+    "created_at": "2026-12-22T17:10:10.383Z",
+    "updated_at": "2026-12-22T17:10:10.393Z"
+  }
+},
+{
+  "model": "jobwork.jobworkstage",
+  "pk": 2,
+  "fields": {
+    "job_order": 1,
+    "category": 2,
+    "sequence": 2,
+    "status": "locked",
+    "planned_qty": "20.0000",
+    "uom": 2,
+    "completed_qty": null,
+    "due_date": null,
+    "notes": "",
+    "started_at": null,
+    "completed_by": null,
+    "completed_at": null,
+    "completion_remarks": "",
+    "skipped_by": null,
+    "skipped_at": null,
+    "skip_reason_type": "",
+    "skip_reason": "",
+    "created_at": "2026-12-22T17:10:10.387Z",
+    "updated_at": "2026-12-22T17:10:10.387Z"
+  }
+},
+{
+  "model": "jobwork.jobworkstage",
+  "pk": 3,
+  "fields": {
+    "job_order": 1,
+    "category": 3,
+    "sequence": 3,
+    "status": "locked",
+    "planned_qty": "20.0000",
+    "uom": 2,
+    "completed_qty": null,
+    "due_date": null,
+    "notes": "",
+    "started_at": null,
+    "completed_by": null,
+    "completed_at": null,
+    "completion_remarks": "",
+    "skipped_by": null,
+    "skipped_at": null,
+    "skip_reason_type": "",
+    "skip_reason": "",
+    "created_at": "2026-12-22T17:10:10.388Z",
+    "updated_at": "2026-12-22T17:10:10.388Z"
+  }
+},
+{
+  "model": "jobwork.jobworkstage",
+  "pk": 4,
+  "fields": {
+    "job_order": 1,
+    "category": 4,
+    "sequence": 4,
+    "status": "locked",
+    "planned_qty": "20.0000",
+    "uom": 2,
+    "completed_qty": null,
+    "due_date": null,
+    "notes": "",
+    "started_at": null,
+    "completed_by": null,
+    "completed_at": null,
+    "completion_remarks": "",
+    "skipped_by": null,
+    "skipped_at": null,
+    "skip_reason_type": "",
+    "skip_reason": "",
+    "created_at": "2026-12-22T17:10:10.389Z",
+    "updated_at": "2026-12-22T17:10:10.389Z"
+  }
+},
+{
+  "model": "jobwork.jobworklog",
+  "pk": 1,
+  "fields": {
+    "job_order": 1,
+    "stage": null,
+    "action": "created",
+    "message": "Job work order created from SO-20260701-0002: 20.0000 pcs for job work, 0 pcs from stock.",
+    "performed_by": [
+      "admin"
+    ],
+    "performed_at": "2026-12-22T17:10:10.397Z"
+  }
+},
+{
   "model": "users.role",
   "pk": 1,
   "fields": {
@@ -16769,7 +17181,15 @@
       42,
       43,
       44,
-      45
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53
     ]
   }
 },
@@ -16777,18 +17197,72 @@
   "model": "users.role",
   "pk": 2,
   "fields": {
-    "is_active": false,
-    "is_deleted": true,
-    "deleted_at": "2026-01-17T08:41:48.436Z",
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
     "deleted_by": null,
     "created_at": "2026-01-13T16:34:55.566Z",
     "updated_at": "2026-01-13T16:34:55.566Z",
     "created_by": null,
     "updated_by": null,
     "name": "admin",
-    "display_name": "",
+    "display_name": "Administrator",
     "company": 2,
-    "permissions": []
+    "permissions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53
+    ]
   }
 },
 {
@@ -16814,10 +17288,19 @@
       11,
       14,
       17,
+      18,
+      19,
       21,
+      22,
+      23,
+      25,
       26,
+      27,
+      28,
+      30,
       31,
-      38
+      38,
+      43
     ]
   }
 },
@@ -16837,10 +17320,23 @@
     "display_name": "Purchase Manager",
     "company": 2,
     "permissions": [
+      5,
       10,
       11,
       12,
-      13
+      13,
+      17,
+      18,
+      19,
+      21,
+      22,
+      23,
+      25,
+      26,
+      27,
+      28,
+      30,
+      43
     ]
   }
 },
@@ -16860,6 +17356,310 @@
     "display_name": "Accounts",
     "company": 1,
     "permissions": []
+  }
+},
+{
+  "model": "users.role",
+  "pk": 15,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.669Z",
+    "updated_at": "2026-12-22T16:33:12.669Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "sales",
+    "display_name": "Sales & Customer Service",
+    "company": 1,
+    "permissions": [
+      5,
+      10
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 16,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.679Z",
+    "updated_at": "2026-12-22T16:33:12.679Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "warehouse",
+    "display_name": "Warehouse & Inventory",
+    "company": 1,
+    "permissions": [
+      5,
+      10,
+      26,
+      27,
+      28,
+      37,
+      46
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 17,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.690Z",
+    "updated_at": "2026-12-22T16:33:12.690Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "production",
+    "display_name": "Production",
+    "company": 1,
+    "permissions": [
+      5,
+      10,
+      46,
+      50
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 18,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.694Z",
+    "updated_at": "2026-12-22T16:33:12.694Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "jobwork",
+    "display_name": "Job Work Manager",
+    "company": 1,
+    "permissions": [
+      5,
+      10,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 19,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.697Z",
+    "updated_at": "2026-12-22T16:33:12.697Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "accounts",
+    "display_name": "Accounts",
+    "company": 1,
+    "permissions": [
+      5,
+      31,
+      35,
+      36,
+      38,
+      39,
+      40,
+      41,
+      42,
+      44
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 20,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:12.701Z",
+    "updated_at": "2026-12-22T16:33:12.701Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "viewer",
+    "display_name": "Read-only Viewer",
+    "company": 1,
+    "permissions": [
+      5,
+      10,
+      17,
+      21,
+      46
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 21,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.307Z",
+    "updated_at": "2026-12-22T16:33:17.307Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "sales",
+    "display_name": "Sales & Customer Service",
+    "company": 2,
+    "permissions": [
+      5,
+      10
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 22,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.313Z",
+    "updated_at": "2026-12-22T16:33:17.313Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "warehouse",
+    "display_name": "Warehouse & Inventory",
+    "company": 2,
+    "permissions": [
+      5,
+      10,
+      26,
+      27,
+      28,
+      37,
+      46
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 23,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.316Z",
+    "updated_at": "2026-12-22T16:33:17.316Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "production",
+    "display_name": "Production",
+    "company": 2,
+    "permissions": [
+      5,
+      10,
+      46,
+      50
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 24,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.319Z",
+    "updated_at": "2026-12-22T16:33:17.319Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "jobwork",
+    "display_name": "Job Work Manager",
+    "company": 2,
+    "permissions": [
+      5,
+      10,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 25,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.323Z",
+    "updated_at": "2026-12-22T16:33:17.323Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "accounts",
+    "display_name": "Accounts",
+    "company": 2,
+    "permissions": [
+      5,
+      31,
+      35,
+      36,
+      38,
+      39,
+      40,
+      41,
+      42,
+      44
+    ]
+  }
+},
+{
+  "model": "users.role",
+  "pk": 26,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-22T16:33:17.327Z",
+    "updated_at": "2026-12-22T16:33:17.327Z",
+    "created_by": null,
+    "updated_by": null,
+    "name": "viewer",
+    "display_name": "Read-only Viewer",
+    "company": 2,
+    "permissions": [
+      5,
+      10,
+      17,
+      21,
+      46
+    ]
   }
 },
 {
@@ -17849,6 +18649,182 @@
     "group": "Manage Purchase Invoices",
     "description": "",
     "order": 0,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 46,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.502Z",
+    "updated_at": "2026-12-11T17:24:39.502Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.view",
+    "name": "Can View Job Work",
+    "module": "Job Work",
+    "action": "view",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 0,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 47,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.510Z",
+    "updated_at": "2026-12-11T17:24:39.510Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.create",
+    "name": "Can Create Job Work Masters",
+    "module": "Job Work",
+    "action": "create",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 1,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 48,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.515Z",
+    "updated_at": "2026-12-11T17:24:39.515Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.edit",
+    "name": "Can Edit Job Work Masters",
+    "module": "Job Work",
+    "action": "edit",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 2,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 49,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.520Z",
+    "updated_at": "2026-12-11T17:24:39.520Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.delete",
+    "name": "Can Delete Job Work Masters",
+    "module": "Job Work",
+    "action": "delete",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 3,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 50,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.528Z",
+    "updated_at": "2026-12-11T17:24:39.528Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.order.create",
+    "name": "Can Create Job Work Order",
+    "module": "Job Work",
+    "action": "create",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 4,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 51,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.534Z",
+    "updated_at": "2026-12-11T17:24:39.534Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.order.edit",
+    "name": "Can Edit / Cancel Job Work Order and Stages",
+    "module": "Job Work",
+    "action": "edit",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 5,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 52,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.539Z",
+    "updated_at": "2026-12-11T17:24:39.539Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.stage.confirm",
+    "name": "Can Confirm Job Work Stage Finished",
+    "module": "Job Work",
+    "action": "confirm",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 6,
+    "is_system": false
+  }
+},
+{
+  "model": "users.permission",
+  "pk": 53,
+  "fields": {
+    "is_active": true,
+    "is_deleted": false,
+    "deleted_at": null,
+    "deleted_by": null,
+    "created_at": "2026-12-11T17:24:39.545Z",
+    "updated_at": "2026-12-11T17:24:39.545Z",
+    "created_by": null,
+    "updated_by": null,
+    "code": "jobwork.reservation.manage",
+    "name": "Can Release Raw Material Reservation",
+    "module": "Job Work",
+    "action": "manage",
+    "group": "Job Work Management",
+    "description": null,
+    "order": 7,
     "is_system": false
   }
 },
@@ -19893,6 +20869,227 @@
     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NTMyNDEyOSwiaWF0IjoxNzk0NzE5MzI5LCJqdGkiOiJiNTBhNzhkNWM4MDM0OWFmOTFjMDA5ZGM2Mzc1MzM0MiIsInVzZXJfaWQiOiIyIn0.ig1K0sz_fL5rzN2m-u1NsOQ6-zx_Br-vOQNn88r8bxg",
     "created_at": "2026-11-15T05:08:49.993Z",
     "expires_at": "2026-11-22T05:08:49Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 154,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "9afe8af5525949a69c63673dd8d77dec",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NTc3MjA1MywiaWF0IjoxNzk1MTY3MjUzLCJqdGkiOiI5YWZlOGFmNTUyNTk0OWE2OWM2MzY3M2RkOGQ3N2RlYyIsInVzZXJfaWQiOiIyIn0.Ao0dhYl05TDG7q4tlzXVvg4WS6AojnQDfx7o1wXhtz4",
+    "created_at": "2026-11-20T09:34:13.965Z",
+    "expires_at": "2026-11-27T09:34:13Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 155,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "622e0ccfd52c4f58a5dd059d18102357",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NjQ3Njc3MywiaWF0IjoxNzk1ODcxOTczLCJqdGkiOiI2MjJlMGNjZmQ1MmM0ZjU4YTVkZDA1OWQxODEwMjM1NyIsInVzZXJfaWQiOjJ9.wnpObVh5697--Mnv3MFYbfBOKWlcA2gNFfZs6JScJHU",
+    "created_at": "2026-11-28T13:19:33.818Z",
+    "expires_at": "2026-12-05T13:19:33Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 156,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "ef207d70363a44a38fa15f63162d529d",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NjcyMTEwMCwiaWF0IjoxNzk2MTE2MzAwLCJqdGkiOiJlZjIwN2Q3MDM2M2E0NGEzOGZhMTVmNjMxNjJkNTI5ZCIsInVzZXJfaWQiOjJ9.MCCZHBsXUZ12bGt-u6dRMwPVYdxc14xYGxebRlGDqkg",
+    "created_at": "2026-12-01T09:11:40.127Z",
+    "expires_at": "2026-12-08T09:11:40Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 157,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "d2e0e13e639c4c6997477016e6f630bc",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NzYxMzc0MCwiaWF0IjoxNzk3MDA4OTQwLCJqdGkiOiJkMmUwZTEzZTYzOWM0YzY5OTc0NzcwMTZlNmY2MzBiYyIsInVzZXJfaWQiOjJ9.uSc_HGvG0MD9pZ7nL_bZIl_Ql9KNAwldr4_uHxd8P84",
+    "created_at": "2026-12-11T17:09:00.406Z",
+    "expires_at": "2026-12-18T17:09:00Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 158,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "943312d9820a48ddacbcdf3a9698aa46",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NzYxNDg4OCwiaWF0IjoxNzk3MDEwMDg4LCJqdGkiOiI5NDMzMTJkOTgyMGE0OGRkYWNiY2RmM2E5Njk4YWE0NiIsInVzZXJfaWQiOjJ9.gkhyjyG9H-_ITJ2cIxh4O3lDY0Fbj_xQp9cKqXbYSAI",
+    "created_at": "2026-12-11T17:28:08.085Z",
+    "expires_at": "2026-12-18T17:28:08Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 159,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "aad0959c8c5e4a92a317e45410a2a10a",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NzcwMDkyNCwiaWF0IjoxNzk3MDk2MTI0LCJqdGkiOiJhYWQwOTU5YzhjNWU0YTkyYTMxN2U0NTQxMGEyYTEwYSIsInVzZXJfaWQiOjJ9.wSX940T8oWtiIRArqEk0fh54z7xQdNyaN9P-HkWlZmo",
+    "created_at": "2026-12-12T17:22:04.258Z",
+    "expires_at": "2026-12-19T17:22:04Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 160,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "b58b2009254145afb05f52ed0576fbed",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5NzcwMjc0NywiaWF0IjoxNzk3MDk3OTQ3LCJqdGkiOiJiNThiMjAwOTI1NDE0NWFmYjA1ZjUyZWQwNTc2ZmJlZCIsInVzZXJfaWQiOjJ9.c40zWl4L6rQK9VeWPFoyyxEV316ZVaj2t9wOjWHJW_A",
+    "created_at": "2026-12-12T17:52:27.135Z",
+    "expires_at": "2026-12-19T17:52:27Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 161,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "d36f976283d54582b709fe38eef7ce6d",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODM3MDEzMywiaWF0IjoxNzk3NzY1MzMzLCJqdGkiOiJkMzZmOTc2MjgzZDU0NTgyYjcwOWZlMzhlZWY3Y2U2ZCIsInVzZXJfaWQiOiIyIn0.cKRDlM7bKXGr1YKA6SOTxACocrZku2CZ9oy2PDLduTQ",
+    "created_at": "2026-12-20T11:15:33.153Z",
+    "expires_at": "2026-12-27T11:15:33Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 162,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "1afe19a96c9d40008ad00d5c37dd4359",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODM3MDUzMCwiaWF0IjoxNzk3NzY1NzMwLCJqdGkiOiIxYWZlMTlhOTZjOWQ0MDAwOGFkMDBkNWMzN2RkNDM1OSIsInVzZXJfaWQiOiIyIn0.EbTCkUFSgfcZocqDmAGaL-u-WnMgwDiLr95218kcowY",
+    "created_at": "2026-12-20T11:22:10.932Z",
+    "expires_at": "2026-12-27T11:22:10Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 163,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "cd474e99d41c4363a2b8e2a3b28b7dc7",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU1NTI1MCwiaWF0IjoxNzk3OTUwNDUwLCJqdGkiOiJjZDQ3NGU5OWQ0MWM0MzYzYTJiOGUyYTNiMjhiN2RjNyIsInVzZXJfaWQiOiIyIn0.D-N5jACAVLaFUg_YGBfEonxvnp9IlhNFPOh1czyb4hg",
+    "created_at": "2026-12-22T14:40:50.002Z",
+    "expires_at": "2026-12-29T14:40:50Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 164,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "ff0c19e47e1c4dfa876e0e97b37070ae",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU1NzE2OCwiaWF0IjoxNzk3OTUyMzY4LCJqdGkiOiJmZjBjMTllNDdlMWM0ZGZhODc2ZTBlOTdiMzcwNzBhZSIsInVzZXJfaWQiOiIyIn0.3umtMAGWjIFadPIjmnNnP6uLhA5h8cIgKLePYV91VDs",
+    "created_at": "2026-12-22T15:12:48.392Z",
+    "expires_at": "2026-12-29T15:12:48Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 165,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "aa0ebbd1265048a79c515e22db5b667c",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MDYxOSwiaWF0IjoxNzk3OTU1ODE5LCJqdGkiOiJhYTBlYmJkMTI2NTA0OGE3OWM1MTVlMjJkYjViNjY3YyIsInVzZXJfaWQiOiIyIn0.ri23xv-rGFnxUwiUdGnshfCr1XUbTaaGSP5mpK_QsgA",
+    "created_at": "2026-12-22T16:10:19.232Z",
+    "expires_at": "2026-12-29T16:10:19Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 166,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "d9fac9758baf434faf22d1a04ca3bc91",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MjQ1NSwiaWF0IjoxNzk3OTU3NjU1LCJqdGkiOiJkOWZhYzk3NThiYWY0MzRmYWYyMmQxYTA0Y2EzYmM5MSIsInVzZXJfaWQiOiIyIn0.3oKENUW6JoUK-1CuNxyKt5lGWSIcxQYkG2WHKuGJUwc",
+    "created_at": "2026-12-22T16:40:55.048Z",
+    "expires_at": "2026-12-29T16:40:55Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 167,
+  "fields": {
+    "user": [
+      "user2"
+    ],
+    "jti": "f25ea68ebb734a25b097090454bf9903",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MjYzMiwiaWF0IjoxNzk3OTU3ODMyLCJqdGkiOiJmMjVlYTY4ZWJiNzM0YTI1YjA5NzA5MDQ1NGJmOTkwMyIsInVzZXJfaWQiOiIzIn0.Wxik5qX7Sbt9c2ZpPtsQkgvq-uGSOKovWupDZDJK8UQ",
+    "created_at": "2026-12-22T16:43:52.174Z",
+    "expires_at": "2026-12-29T16:43:52Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 168,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "61e0bbe4c1304e329d32ef2d1fc6d52b",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MjcyMywiaWF0IjoxNzk3OTU3OTIzLCJqdGkiOiI2MWUwYmJlNGMxMzA0ZTMyOWQzMmVmMmQxZmM2ZDUyYiIsInVzZXJfaWQiOiIyIn0.VodgjaYnx_T2h4xGrXWABK3n6NamMA6a-JEenKKEtm8",
+    "created_at": "2026-12-22T16:45:23.439Z",
+    "expires_at": "2026-12-29T16:45:23Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 169,
+  "fields": {
+    "user": [
+      "dc.sales"
+    ],
+    "jti": "e903b7d279c7423e9b6c9d8b5bfb9ee7",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MzA5NywiaWF0IjoxNzk3OTU4Mjk3LCJqdGkiOiJlOTAzYjdkMjc5Yzc0MjNlOWI2YzlkOGI1YmZiOWVlNyIsInVzZXJfaWQiOiIxMiJ9.Dd13VMLsvgsN9X1cPFf5XYw1JV_6PpGqx-wiO0W-T1M",
+    "created_at": "2026-12-22T16:51:37.812Z",
+    "expires_at": "2026-12-29T16:51:37Z"
+  }
+},
+{
+  "model": "token_blacklist.outstandingtoken",
+  "pk": 170,
+  "fields": {
+    "user": [
+      "admin"
+    ],
+    "jti": "a53ba01a104340168c846c2c2911ef4c",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0b2tlbl90eXBlIjoicmVmcmVzaCIsImV4cCI6MTc5ODU2MzkxNywiaWF0IjoxNzk3OTU5MTE3LCJqdGkiOiJhNTNiYTAxYTEwNDM0MDE2OGM4NDZjMmMyOTExZWY0YyIsInVzZXJfaWQiOiIyIn0.puVdfkasq4VyqA5kOXOkObPv3GJm2nW_oyCicjroZXk",
+    "created_at": "2026-12-22T17:05:17.267Z",
+    "expires_at": "2026-12-29T17:05:17Z"
   }
 },
 {

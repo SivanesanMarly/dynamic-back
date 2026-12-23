@@ -1,0 +1,485 @@
+"""
+All business rules of the job work order live here (not in the views),
+so they can be reused by later phases (issue, receipt, billing ...).
+"""
+from decimal import Decimal
+
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+
+from apps.inventory.models import StockReservation
+from apps.product.models import UnitOfMeasure
+from apps.sales.models import SalesOrderItem
+
+from ..models import JobWorkCategory, JobWorkLog, JobWorkOrder, JobWorkStage
+from . import stock_check
+
+ZERO = Decimal("0")
+ORDER_OPEN_SO_STATUSES = ("approved", "processing")
+
+S = JobWorkStage
+O = JobWorkOrder
+
+
+# ───────────────────────────── helpers ──────────────────────────────
+def log(order, action, message, user=None, stage=None):
+    JobWorkLog.objects.create(
+        job_order=order, stage=stage, action=action,
+        message=message[:500], performed_by=user,
+    )
+
+
+def _lock_order(order_id):
+    return (
+        JobWorkOrder.objects.select_for_update()
+        .select_related("sales_order", "product", "uom")
+        .get(pk=order_id)
+    )
+
+
+def _dec(value, field, allow_none=False, min_value=None, positive=False):
+    if value in (None, ""):
+        if allow_none:
+            return None
+        raise ValidationError({field: "This field is required."})
+    try:
+        value = Decimal(str(value))
+    except Exception:
+        raise ValidationError({field: "Enter a valid number."})
+    if positive and value <= ZERO:
+        raise ValidationError({field: "Must be greater than zero."})
+    if min_value is not None and value < min_value:
+        raise ValidationError({field: f"Must be at least {min_value}."})
+    return value
+
+
+def _uom(company, uom_id, field="uom"):
+    if not uom_id:
+        return None
+    uom = UnitOfMeasure.objects.filter(company=company, pk=uom_id).first()
+    if not uom:
+        raise ValidationError({field: "Unit not found."})
+    return uom
+
+
+def _check_skip_reason(reason_type, reason):
+    if reason_type not in dict(S.SKIP_REASON_CHOICES):
+        raise ValidationError(
+            {"skip_reason_type": "Choose why this stage is skipped."}
+        )
+    if reason_type == S.SKIP_OTHER and not (reason or "").strip():
+        raise ValidationError({"skip_reason": "Please write the reason."})
+
+
+# ──────────────────── stage state machine ────────────────────
+def refresh_states(order):
+    """
+    Re-calculates which stages are Ready / Locked and the order status.
+
+    Rule: a stage becomes Ready only when every stage before it is
+    Completed or Skipped.  Only the first not-finished stage can be Ready.
+    """
+    if order.status == O.STATUS_CANCELLED:
+        return order
+
+    previous_done = True
+    for stage in order.stages.order_by("sequence", "id"):
+        if stage.status in (S.STATUS_COMPLETED, S.STATUS_SKIPPED):
+            continue
+        if stage.status == S.STATUS_IN_PROGRESS:
+            previous_done = False
+            continue
+        wanted = S.STATUS_READY if previous_done else S.STATUS_LOCKED
+        if stage.status != wanted:
+            stage.status = wanted
+            stage.save(update_fields=["status", "updated_at"])
+        previous_done = False
+
+    stages = list(order.stages.all())
+    if stages and all(s.is_done for s in stages):
+        new_status = O.STATUS_COMPLETED
+    elif any(s.status in (S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS) for s in stages):
+        new_status = O.STATUS_IN_PROGRESS
+    else:
+        new_status = O.STATUS_PENDING
+
+    if order.status != new_status:
+        order.status = new_status
+        order.save(update_fields=["status", "updated_at"])
+    return order
+
+
+# ───────────────────────────── create ──────────────────────────────
+@transaction.atomic
+def create_job_order(
+    company, user, *, sales_order_item_id, qty_from_stock, qty_for_job_work,
+    delivery_mode, due_date, remarks, stages,
+):
+    item = (
+        SalesOrderItem.objects.select_for_update()
+        .select_related("sales_order", "item", "uom")
+        .filter(sales_order__company=company, pk=sales_order_item_id)
+        .first()
+    )
+    if not item:
+        raise ValidationError({"sales_order_item": "Order line not found."})
+
+    so = item.sales_order
+    if so.status not in ORDER_OPEN_SO_STATUSES:
+        raise ValidationError(
+            {"sales_order_item": "Job work can only be created for an approved sales order."}
+        )
+
+    qty_stock = _dec(qty_from_stock or 0, "qty_from_stock", min_value=ZERO)
+    qty_job = _dec(qty_for_job_work, "qty_for_job_work", positive=True)
+
+    remaining = stock_check.remaining_qty_for_line(item)
+    if qty_stock + qty_job > remaining:
+        raise ValidationError(
+            {
+                "qty_for_job_work": (
+                    f"Stock part + job work part ({qty_stock + qty_job}) is more than "
+                    f"the quantity still left on this line ({remaining})."
+                )
+            }
+        )
+
+    if delivery_mode not in dict(O.DELIVERY_MODE_CHOICES):
+        raise ValidationError({"delivery_mode": "Choose partial or full delivery."})
+
+    # ---- stages -------------------------------------------------------
+    categories = list(
+        JobWorkCategory.objects.filter(company=company, is_active=True).order_by("sequence")
+    )
+    if not categories:
+        raise ValidationError(
+            "No job work categories found. Add them in Job Work Masters first."
+        )
+    cat_by_id = {c.id: c for c in categories}
+
+    stage_input = {}
+    for row in stages or []:
+        cat_id = row.get("category")
+        if cat_id not in cat_by_id:
+            raise ValidationError({"stages": f"Category {cat_id} is not valid or not active."})
+        if cat_id in stage_input:
+            raise ValidationError({"stages": "Same category given twice."})
+        stage_input[cat_id] = row
+
+    chosen = categories if not stage_input else [
+        c for c in categories if c.id in stage_input
+    ]
+    if not chosen:
+        raise ValidationError({"stages": "Choose at least one stage."})
+
+    prepared = []
+    for cat in chosen:
+        row = stage_input.get(cat.id, {})
+        skip = bool(row.get("skip"))
+        if skip:
+            _check_skip_reason(row.get("skip_reason_type", ""), row.get("skip_reason", ""))
+        planned = _dec(row.get("planned_qty"), "planned_qty", allow_none=True, positive=True)
+        uom = _uom(company, row.get("uom"))
+        prepared.append((cat, row, skip, planned if planned is not None else qty_job, uom or item.uom))
+
+    if all(p[2] for p in prepared):
+        raise ValidationError({"stages": "At least one stage must be done (not skipped)."})
+
+    # ---- save ---------------------------------------------------------
+    order = JobWorkOrder.objects.create(
+        company=company,
+        sales_order=so,
+        sales_order_item=item,
+        product=item.item,
+        uom=item.uom,
+        ordered_qty=item.quantity,
+        qty_from_stock=qty_stock,
+        qty_for_job_work=qty_job,
+        stock_available_at_creation=stock_check.available_for_item(company, item),
+        delivery_mode=delivery_mode,
+        due_date=due_date or so.delivery_date,
+        remarks=remarks or "",
+        created_by=user,
+    )
+
+    now = timezone.now()
+    for cat, row, skip, planned, uom in prepared:
+        JobWorkStage.objects.create(
+            job_order=order,
+            category=cat,
+            sequence=cat.sequence,
+            status=S.STATUS_SKIPPED if skip else S.STATUS_LOCKED,
+            planned_qty=planned,
+            uom=uom,
+            due_date=row.get("due_date"),
+            notes=(row.get("notes") or "")[:255],
+            skipped_by=user if skip else None,
+            skipped_at=now if skip else None,
+            skip_reason_type=row.get("skip_reason_type", "") if skip else "",
+            skip_reason=(row.get("skip_reason") or "")[:255] if skip else "",
+        )
+
+    refresh_states(order)
+    log(
+        order, "created",
+        f"Job work order created from {so.order_number}: {qty_job} {item.uom.code} "
+        f"for job work, {qty_stock} {item.uom.code} from stock.",
+        user,
+    )
+    return order
+
+
+# ───────────────────────────── order edit ──────────────────────────────
+@transaction.atomic
+def update_order(order_id, user, data):
+    order = _lock_order(order_id)
+    if order.is_closed:
+        raise ValidationError("A completed or cancelled order cannot be changed.")
+
+    changed = []
+
+    if "qty_from_stock" in data or "qty_for_job_work" in data:
+        if order.stages.filter(status__in=[S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS]).exists():
+            raise ValidationError(
+                "Quantities cannot be changed after a stage has started."
+            )
+        qty_stock = _dec(data.get("qty_from_stock", order.qty_from_stock), "qty_from_stock", min_value=ZERO)
+        qty_job = _dec(data.get("qty_for_job_work", order.qty_for_job_work), "qty_for_job_work", positive=True)
+        remaining = stock_check.remaining_qty_for_line(order.sales_order_item, exclude_order_id=order.pk)
+        if qty_stock + qty_job > remaining:
+            raise ValidationError(
+                {"qty_for_job_work": f"Only {remaining} is left on this order line."}
+            )
+        if (qty_stock, qty_job) != (order.qty_from_stock, order.qty_for_job_work):
+            changed.append(
+                f"quantity: stock {order.qty_from_stock}->{qty_stock}, "
+                f"job work {order.qty_for_job_work}->{qty_job}"
+            )
+        order.qty_from_stock, order.qty_for_job_work = qty_stock, qty_job
+
+    if "delivery_mode" in data:
+        if data["delivery_mode"] not in dict(O.DELIVERY_MODE_CHOICES):
+            raise ValidationError({"delivery_mode": "Choose partial or full delivery."})
+        if data["delivery_mode"] != order.delivery_mode:
+            changed.append(f"delivery mode -> {data['delivery_mode']}")
+        order.delivery_mode = data["delivery_mode"]
+
+    if "due_date" in data:
+        order.due_date = data["due_date"]
+        changed.append("due date")
+    if "remarks" in data:
+        order.remarks = data["remarks"] or ""
+        changed.append("remarks")
+
+    order.updated_by = user
+    order.save()
+    if changed:
+        log(order, "updated", "Order updated: " + "; ".join(changed), user)
+    return order
+
+
+@transaction.atomic
+def cancel_order(order_id, user, reason=""):
+    order = _lock_order(order_id)
+    if order.status == O.STATUS_CANCELLED:
+        raise ValidationError("This order is already cancelled.")
+    if order.status == O.STATUS_COMPLETED:
+        raise ValidationError("A completed order cannot be cancelled.")
+    if order.stages.filter(status__in=[S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS]).exists():
+        raise ValidationError(
+            "Work has already started on this order. "
+            "Reopen or finish the started stages before cancelling."
+        )
+    order.status = O.STATUS_CANCELLED
+    order.cancelled_by = user
+    order.cancelled_at = timezone.now()
+    order.cancel_reason = (reason or "")[:255]
+    order.save()
+    log(order, "cancelled", f"Order cancelled. {reason or ''}".strip(), user)
+    return order
+
+
+# ───────────────────────────── stage actions ──────────────────────────────
+def _stage_and_order(stage_id):
+    stage = JobWorkStage.objects.select_related("category").get(pk=stage_id)
+    order = _lock_order(stage.job_order_id)
+    stage.refresh_from_db()
+    if order.status == O.STATUS_CANCELLED:
+        raise ValidationError("This job work order is cancelled.")
+    return stage, order
+
+
+@transaction.atomic
+def update_stage(stage_id, user, data):
+    stage, order = _stage_and_order(stage_id)
+    if stage.is_done:
+        raise ValidationError("A completed or skipped stage cannot be edited.")
+
+    changes = []
+    if "planned_qty" in data:
+        new_qty = _dec(data["planned_qty"], "planned_qty", allow_none=True, positive=True)
+        if new_qty != stage.planned_qty:
+            changes.append(f"planned qty {stage.planned_qty}->{new_qty}")
+        stage.planned_qty = new_qty
+    if "uom" in data:
+        uom = _uom(order.company, data["uom"])
+        stage.uom = uom
+        changes.append("unit")
+    if "due_date" in data:
+        stage.due_date = data["due_date"]
+        changes.append("due date")
+    if "notes" in data:
+        stage.notes = (data["notes"] or "")[:255]
+        changes.append("notes")
+
+    stage.save()
+    if changes:
+        log(order, "stage_updated", f"{stage.category.name} updated: " + "; ".join(changes), user, stage)
+    return order
+
+
+@transaction.atomic
+def confirm_stage(stage_id, user, completed_qty=None, remarks=""):
+    stage, order = _stage_and_order(stage_id)
+
+    if stage.status == S.STATUS_LOCKED:
+        raise ValidationError(
+            "The stage before this one must be finished (or skipped) first."
+        )
+    if stage.status == S.STATUS_COMPLETED:
+        raise ValidationError("This stage is already confirmed.")
+    if stage.status == S.STATUS_SKIPPED:
+        raise ValidationError("This stage was skipped. Undo the skip first.")
+
+    # Once work has been allocated externally, confirmation is only allowed
+    # after every worker allocation is fully received.  This preserves the
+    # client-required explicit confirmation gate between process stages.
+    assignments = list(stage.assignments.all())
+    if assignments and any(a.status != "received" for a in assignments):
+        raise ValidationError("Receive all assigned worker quantities before confirming this stage.")
+
+    qty = _dec(completed_qty, "completed_qty", allow_none=True, min_value=ZERO)
+
+    stage.status = S.STATUS_COMPLETED
+    stage.completed_by = user
+    stage.completed_at = timezone.now()
+    stage.completed_qty = qty
+    stage.completion_remarks = (remarks or "")[:255]
+    if not stage.started_at:
+        stage.started_at = stage.completed_at
+    stage.save()
+
+    refresh_states(order)
+    log(order, "stage_confirmed", f"{stage.category.name} confirmed as finished.", user, stage)
+    return order
+
+
+@transaction.atomic
+def reopen_stage(stage_id, user, reason=""):
+    stage, order = _stage_and_order(stage_id)
+    if stage.status != S.STATUS_COMPLETED:
+        raise ValidationError("Only a completed stage can be reopened.")
+    later_started = order.stages.filter(
+        sequence__gt=stage.sequence,
+        status__in=[S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS],
+    ).exists()
+    if later_started:
+        raise ValidationError(
+            "A later stage is already started or finished. Reopen that stage first."
+        )
+
+    stage.status = S.STATUS_READY
+    stage.completed_by = None
+    stage.completed_at = None
+    stage.completed_qty = None
+    stage.completion_remarks = ""
+    stage.save()
+
+    refresh_states(order)
+    log(order, "stage_reopened", f"{stage.category.name} reopened. {reason or ''}".strip(), user, stage)
+    return order
+
+
+@transaction.atomic
+def skip_stage(stage_id, user, reason_type, reason=""):
+    stage, order = _stage_and_order(stage_id)
+    if stage.status in (S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS):
+        raise ValidationError("A stage that has started or finished cannot be skipped.")
+    if stage.status == S.STATUS_SKIPPED:
+        raise ValidationError("This stage is already skipped.")
+
+    _check_skip_reason(reason_type, reason)
+
+    others_left = order.stages.exclude(pk=stage.pk).exclude(status=S.STATUS_SKIPPED).exists()
+    if not others_left:
+        raise ValidationError("At least one stage must remain. You cannot skip every stage.")
+
+    stage.status = S.STATUS_SKIPPED
+    stage.skipped_by = user
+    stage.skipped_at = timezone.now()
+    stage.skip_reason_type = reason_type
+    stage.skip_reason = (reason or "")[:255]
+    stage.save()
+
+    refresh_states(order)
+    log(
+        order, "stage_skipped",
+        f"{stage.category.name} skipped ({stage.get_skip_reason_type_display()}). {reason or ''}".strip(),
+        user, stage,
+    )
+    return order
+
+
+@transaction.atomic
+def unskip_stage(stage_id, user):
+    stage, order = _stage_and_order(stage_id)
+    if stage.status != S.STATUS_SKIPPED:
+        raise ValidationError("This stage is not skipped.")
+    later_started = order.stages.filter(
+        sequence__gt=stage.sequence,
+        status__in=[S.STATUS_COMPLETED, S.STATUS_IN_PROGRESS],
+    ).exists()
+    if later_started:
+        raise ValidationError(
+            "A later stage is already started or finished, so this skip cannot be undone."
+        )
+
+    stage.status = S.STATUS_LOCKED
+    stage.skipped_by = None
+    stage.skipped_at = None
+    stage.skip_reason_type = ""
+    stage.skip_reason = ""
+    stage.save()
+
+    refresh_states(order)
+    log(order, "stage_unskipped", f"Skip undone for {stage.category.name}.", user, stage)
+    return order
+
+
+# ───────────────────────── raw material reservations ──────────────────────────
+def active_reservations(order):
+    """Reservations (made by 'Generate Procurement') on this order line."""
+    return StockReservation.objects.filter(
+        company=order.company, sales_order_item=order.sales_order_item
+    ).select_related("product", "uom").order_by("is_released", "id")
+
+
+@transaction.atomic
+def release_reservations(order_id, user, reservation_ids=None):
+    order = _lock_order(order_id)
+    qs = StockReservation.objects.filter(
+        company=order.company,
+        sales_order_item=order.sales_order_item,
+        is_released=False,
+    )
+    if reservation_ids:
+        qs = qs.filter(pk__in=reservation_ids)
+
+    count = qs.count()
+    if count == 0:
+        raise ValidationError("There is no active reservation to release for this order line.")
+
+    qs.update(is_released=True, released_at=timezone.now(), released_by=user)
+    log(order, "reservation_released", f"Released {count} raw material reservation(s).", user)
+    return order, count

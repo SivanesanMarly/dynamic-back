@@ -104,6 +104,7 @@ INSTALLED_APPS = [
     "apps.supplier_rates",
     "apps.customer_rates",
     "apps.production",
+    "apps.jobwork",
 ]
 
 

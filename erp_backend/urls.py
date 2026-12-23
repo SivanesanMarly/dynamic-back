@@ -37,6 +37,7 @@ urlpatterns = [
     path("api/supplier-rates/", include("apps.supplier_rates.urls")),
     path("api/customer-rates/", include("apps.customer_rates.urls")),
     path("api/production/", include("apps.production.urls")),
+    path("api/jobwork/", include("apps.jobwork.urls")),
 ]
 
 # serve media files during development

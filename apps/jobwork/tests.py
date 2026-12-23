@@ -1,0 +1,571 @@
+"""
+Run with:   python manage.py test apps.jobwork
+"""
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from rest_framework.test import APITestCase
+
+from apps.companies.models import Company
+from apps.customers.models import Customer
+from apps.inventory.models import Stock, StockReservation, Warehouse
+from apps.product.models import Product, ProductCategory, UnitOfMeasure
+from apps.sales.models import SalesOrder, SalesOrderItem
+from apps.users.models import Permission, Role, UserRole
+
+from .models import JobWorkCategory, JobWorkOrder, JobWorkStage
+
+User = get_user_model()
+D = Decimal
+
+
+class Base(APITestCase):
+    def setUp(self):
+        self.company = Company.objects.create(name="Dynamic", is_default=True)
+        self.admin = User.objects.create_user("admin", password="x", is_superuser=True)
+        self.admin.companies.add(self.company)
+        call_command("seed_jobwork_masters", verbosity=0)
+
+        self.uom = UnitOfMeasure.objects.create(company=self.company, name="Pieces", code="PCS")
+        self.roll_uom = UnitOfMeasure.objects.create(company=self.company, name="Roll", code="ROLL")
+        cat = ProductCategory.objects.create(company=self.company, name="Zips")
+        self.product = Product.objects.create(
+            company=self.company, product_code="ZIP-1", name="Cut Zip 5\"",
+            category=cat, product_type="finished", base_uom=self.uom,
+        )
+        self.wh1 = Warehouse.objects.create(company=self.company, name="Main", code="MAIN")
+        self.wh2 = Warehouse.objects.create(company=self.company, name="Second", code="SEC")
+
+        self.customer = Customer.objects.create(
+            company=self.company, customer_code="C1", name="Acme", phone="9"
+        )
+        self.so, self.line = self.make_order(D("1000"))
+
+        self.client.force_authenticate(self.admin)
+        self.H = {"HTTP_X_COMPANY_ID": str(self.company.id)}
+
+    # helpers --------------------------------------------------------
+    def make_order(self, qty, status="approved"):
+        so = SalesOrder.objects.create(
+            company=self.company, customer=self.customer, status=status,
+            customer_po_ref="PO-77",
+        )
+        line = SalesOrderItem.objects.create(
+            sales_order=so, item=self.product, quantity=qty, uom=self.uom, rate=1
+        )
+        return so, line
+
+    def stock(self, wh, qty):
+        Stock.objects.update_or_create(
+            company=self.company, product=self.product, warehouse=wh, uom=self.uom,
+            defaults={"quantity": qty},
+        )
+
+    def post(self, url, data=None, **kw):
+        return self.client.post(url, data or {}, format="json", **self.H, **kw)
+
+    def create_order(self, from_stock="0", job="1000", **extra):
+        body = {"sales_order_item": self.line.id, "qty_from_stock": from_stock,
+                "qty_for_job_work": job, **extra}
+        return self.post("/api/jobwork/orders/", body)
+
+    def stage(self, order_data, code):
+        return next(s for s in order_data["stages"] if s["category_code"] == code)
+
+    def user_with(self, *codes):
+        u = User.objects.create_user(f"u{User.objects.count()}", password="x")
+        u.companies.add(self.company)
+        role = Role.objects.create(name=f"r{Role.objects.count()}", company=self.company)
+        for c in codes:
+            role.permissions.add(Permission.objects.get(code=c))
+        UserRole.objects.create(user=u, role=role)
+        return u
+
+
+class StockCheckTests(Base):
+    def url(self, extra=""):
+        return f"/api/jobwork/orders/stock-check/?sales_order={self.so.id}{extra}"
+
+    def test_all_warehouses_and_filter(self):
+        self.stock(self.wh1, D("300"))
+        self.stock(self.wh2, D("200"))
+        line = self.client.get(self.url(), **self.H).json()["lines"][0]
+        self.assertEqual(D(line["on_hand_total"]), D("500"))
+        self.assertEqual(D(line["available_qty"]), D("500"))
+        self.assertEqual(len(line["warehouses"]), 2)
+        self.assertEqual(line["stock_status"], "partial")
+        self.assertEqual(D(line["suggested_from_stock"]), D("500"))
+        self.assertEqual(D(line["suggested_job_work_qty"]), D("500"))
+
+        only_main = self.client.get(self.url(f"&warehouses={self.wh1.id}"), **self.H).json()["lines"][0]
+        self.assertEqual(D(only_main["available_qty"]), D("300"))
+        self.assertEqual(D(only_main["on_hand_total"]), D("500"))
+
+    def test_status_labels(self):
+        line = self.client.get(self.url(), **self.H).json()["lines"][0]
+        self.assertEqual(line["stock_status"], "needs_job_work")
+        self.stock(self.wh1, D("1000"))
+        line = self.client.get(self.url(), **self.H).json()["lines"][0]
+        self.assertEqual(line["stock_status"], "in_stock")
+
+    def test_reserved_quantity_is_taken_off(self):
+        self.stock(self.wh1, D("1000"))
+        other_so, other_line = self.make_order(D("10"))
+        StockReservation.objects.create(
+            company=self.company, sales_order=other_so, sales_order_item=other_line,
+            product=self.product, uom=self.uom, reserved_qty=D("250"),
+        )
+        line = self.client.get(self.url(), **self.H).json()["lines"][0]
+        self.assertEqual(D(line["available_qty"]), D("750"))
+        self.assertEqual(D(line["reserved_qty"]), D("250"))
+
+    def test_requires_sales_order(self):
+        r = self.client.get("/api/jobwork/orders/stock-check/", **self.H)
+        self.assertEqual(r.status_code, 400)
+
+
+class CreateOrderTests(Base):
+    def test_partial_split_and_stage_setup(self):
+        r = self.create_order(from_stock="400", job="600", delivery_mode="partial")
+        self.assertEqual(r.status_code, 201, r.json())
+        d = r.json()
+        self.assertTrue(d["order_number"].startswith("JWO-"))
+        self.assertEqual([s["category_code"] for s in d["stages"]],
+                         ["WEAVING", "DYEING", "PAINT_PRINT", "CUT_ASSEMBLY"])
+        self.assertEqual([s["status"] for s in d["stages"]], ["ready", "locked", "locked", "locked"])
+        self.assertEqual(D(d["qty_for_job_work"]), D("600"))
+        self.assertEqual(d["customer_po_ref"], "PO-77")
+        self.assertEqual(d["status"], "pending")
+
+    def test_cannot_exceed_remaining_quantity(self):
+        self.assertEqual(self.create_order(from_stock="400", job="700").status_code, 400)
+        self.assertEqual(self.create_order(from_stock="400", job="600").status_code, 201)
+        # line is fully covered now
+        self.assertEqual(self.create_order(job="1").status_code, 400)
+
+    def test_cancelled_order_gives_quantity_back(self):
+        first = self.create_order(job="1000").json()
+        self.assertEqual(self.post(f"/api/jobwork/orders/{first['id']}/cancel/").status_code, 200)
+        self.assertEqual(self.create_order(job="1000").status_code, 201)
+
+    def test_two_orders_split_one_line(self):
+        self.assertEqual(self.create_order(job="400").status_code, 201)
+        self.assertEqual(self.create_order(job="600").status_code, 201)
+
+    def test_only_approved_sales_order(self):
+        so, line = self.make_order(D("10"), status="draft")
+        r = self.post("/api/jobwork/orders/", {"sales_order_item": line.id, "qty_for_job_work": "10"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_job_quantity_must_be_positive(self):
+        self.assertEqual(self.create_order(job="0").status_code, 400)
+
+    def test_per_stage_quantity_and_unit(self):
+        stages = [
+            {"category": JobWorkCategory.objects.get(code="WEAVING").id, "planned_qty": "12", "uom": self.roll_uom.id},
+            {"category": JobWorkCategory.objects.get(code="CUT_ASSEMBLY").id},
+        ]
+        d = self.create_order(job="1000", stages=stages).json()
+        self.assertEqual(len(d["stages"]), 2)
+        weaving = self.stage(d, "WEAVING")
+        self.assertEqual((D(weaving["planned_qty"]), weaving["uom_code"]), (D("12"), "ROLL"))
+        cutting = self.stage(d, "CUT_ASSEMBLY")
+        self.assertEqual((D(cutting["planned_qty"]), cutting["uom_code"]), (D("1000"), "PCS"))
+
+    def test_skip_stage_at_creation(self):
+        ids = {c.code: c.id for c in JobWorkCategory.objects.all()}
+        stages = [
+            {"category": ids["WEAVING"], "skip": True, "skip_reason_type": "already_finished"},
+            {"category": ids["DYEING"]},
+            {"category": ids["CUT_ASSEMBLY"]},
+        ]
+        d = self.create_order(stages=stages).json()
+        self.assertEqual(self.stage(d, "WEAVING")["status"], "skipped")
+        self.assertEqual(self.stage(d, "DYEING")["status"], "ready")
+        self.assertEqual(self.stage(d, "CUT_ASSEMBLY")["status"], "locked")
+
+    def test_cannot_skip_everything_at_creation(self):
+        ids = {c.code: c.id for c in JobWorkCategory.objects.all()}
+        stages = [{"category": ids["WEAVING"], "skip": True, "skip_reason_type": "not_required"}]
+        self.assertEqual(self.create_order(stages=stages).status_code, 400)
+
+    def test_skip_reason_other_needs_text(self):
+        ids = {c.code: c.id for c in JobWorkCategory.objects.all()}
+        stages = [
+            {"category": ids["WEAVING"], "skip": True, "skip_reason_type": "other"},
+            {"category": ids["DYEING"]},
+        ]
+        self.assertEqual(self.create_order(stages=stages).status_code, 400)
+
+    def test_company_isolation(self):
+        d = self.create_order().json()
+        other = Company.objects.create(name="Other")
+        self.admin.companies.add(other)
+        r = self.client.get(f"/api/jobwork/orders/{d['id']}/", HTTP_X_COMPANY_ID=str(other.id))
+        self.assertEqual(r.status_code, 404)
+
+
+class StageFlowTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.order = self.create_order().json()
+
+    def sid(self, code):
+        return self.stage(self.order, code)["id"]
+
+    def refresh(self):
+        self.order = self.client.get(f"/api/jobwork/orders/{self.order['id']}/", **self.H).json()
+
+    def test_cannot_confirm_locked_stage(self):
+        r = self.post(f"/api/jobwork/stages/{self.sid('DYEING')}/confirm/")
+        self.assertEqual(r.status_code, 400)
+
+    def test_full_flow_to_completed(self):
+        for code in ["WEAVING", "DYEING", "PAINT_PRINT", "CUT_ASSEMBLY"]:
+            r = self.post(f"/api/jobwork/stages/{self.sid(code)}/confirm/", {"completed_qty": "10"})
+            self.assertEqual(r.status_code, 200, r.json())
+            self.order = r.json()
+        self.assertEqual(self.order["status"], "completed")
+        self.assertTrue(all(s["status"] == "completed" for s in self.order["stages"]))
+        self.assertEqual(self.order["stages"][0]["completed_by_name"], "admin")
+
+    def test_confirm_unlocks_next_and_sets_in_progress(self):
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/").json()
+        self.assertEqual(self.stage(r, "DYEING")["status"], "ready")
+        self.assertEqual(self.stage(r, "PAINT_PRINT")["status"], "locked")
+        self.assertEqual(r["status"], "in_progress")
+
+    def test_confirm_twice_is_refused(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        self.assertEqual(self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/").status_code, 400)
+
+    def test_skip_unlocks_next(self):
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/").json()
+        r = self.post(f"/api/jobwork/stages/{self.sid('DYEING')}/skip/", {"skip_reason_type": "not_required"}).json()
+        self.assertEqual(self.stage(r, "DYEING")["status"], "skipped")
+        self.assertEqual(self.stage(r, "PAINT_PRINT")["status"], "ready")
+
+    def test_skip_first_stage_keeps_order_pending(self):
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/skip/", {"skip_reason_type": "already_finished"}).json()
+        self.assertEqual(self.stage(r, "DYEING")["status"], "ready")
+        self.assertEqual(r["status"], "pending")
+
+    def test_skip_other_needs_reason(self):
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/skip/", {"skip_reason_type": "other"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_cannot_skip_every_stage(self):
+        for code in ["WEAVING", "DYEING", "PAINT_PRINT"]:
+            r = self.post(f"/api/jobwork/stages/{self.sid(code)}/skip/", {"skip_reason_type": "not_required"})
+            self.assertEqual(r.status_code, 200)
+        r = self.post(f"/api/jobwork/stages/{self.sid('CUT_ASSEMBLY')}/skip/", {"skip_reason_type": "not_required"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_unskip(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/skip/", {"skip_reason_type": "not_required"})
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/unskip/").json()
+        self.assertEqual(self.stage(r, "WEAVING")["status"], "ready")
+        self.assertEqual(self.stage(r, "DYEING")["status"], "locked")
+
+    def test_cannot_unskip_when_later_stage_finished(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/skip/", {"skip_reason_type": "not_required"})
+        self.post(f"/api/jobwork/stages/{self.sid('DYEING')}/confirm/")
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/unskip/")
+        self.assertEqual(r.status_code, 400)
+
+    def test_edit_stage_quantity_and_unit(self):
+        r = self.client.patch(
+            f"/api/jobwork/stages/{self.sid('WEAVING')}/",
+            {"planned_qty": "15", "uom": self.roll_uom.id, "notes": "use 2 looms"},
+            format="json", **self.H,
+        )
+        self.assertEqual(r.status_code, 200, r.json())
+        w = self.stage(r.json(), "WEAVING")
+        self.assertEqual((D(w["planned_qty"]), w["uom_code"], w["notes"]), (D("15"), "ROLL", "use 2 looms"))
+
+    def test_completed_stage_cannot_be_edited(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        r = self.client.patch(f"/api/jobwork/stages/{self.sid('WEAVING')}/", {"planned_qty": "5"},
+                              format="json", **self.H)
+        self.assertEqual(r.status_code, 400)
+
+    def test_reopen(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        r = self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/reopen/").json()
+        self.assertEqual(self.stage(r, "WEAVING")["status"], "ready")
+        self.assertEqual(self.stage(r, "DYEING")["status"], "locked")
+        self.assertEqual(r["status"], "pending")
+
+    def test_cannot_reopen_when_later_stage_finished(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        self.post(f"/api/jobwork/stages/{self.sid('DYEING')}/confirm/")
+        self.assertEqual(self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/reopen/").status_code, 400)
+
+    def test_cancel_rules(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        self.assertEqual(self.post(f"/api/jobwork/orders/{self.order['id']}/cancel/").status_code, 400)
+
+    def test_cancelled_order_blocks_stage_actions(self):
+        self.post(f"/api/jobwork/orders/{self.order['id']}/cancel/", {"reason": "customer cancelled"})
+        self.assertEqual(self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/").status_code, 400)
+        self.refresh()
+        self.assertEqual(self.order["status"], "cancelled")
+
+    def test_activity_log(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        self.refresh()
+        actions = [l["action"] for l in self.order["logs"]]
+        self.assertIn("created", actions)
+        self.assertIn("stage_confirmed", actions)
+
+    def test_edit_order_quantities_before_start(self):
+        r = self.client.patch(f"/api/jobwork/orders/{self.order['id']}/",
+                              {"qty_from_stock": "300", "qty_for_job_work": "700", "delivery_mode": "full"},
+                              format="json", **self.H)
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertEqual(D(r.json()["qty_for_job_work"]), D("700"))
+        self.assertEqual(r.json()["delivery_mode"], "full")
+
+    def test_edit_order_quantities_blocked_after_start(self):
+        self.post(f"/api/jobwork/stages/{self.sid('WEAVING')}/confirm/")
+        r = self.client.patch(f"/api/jobwork/orders/{self.order['id']}/", {"qty_for_job_work": "500"},
+                              format="json", **self.H)
+        self.assertEqual(r.status_code, 400)
+
+
+class PermissionTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.order = self.create_order().json()
+        self.weaving = self.stage(self.order, "WEAVING")["id"]
+
+    def as_user(self, user):
+        self.client.force_authenticate(user)
+
+    def test_user_without_permission_is_refused(self):
+        self.as_user(self.user_with("jobwork.view"))
+        self.assertEqual(self.client.get("/api/jobwork/orders/", **self.H).status_code, 200)
+        self.assertEqual(self.post(f"/api/jobwork/stages/{self.weaving}/confirm/").status_code, 403)
+        self.assertEqual(self.create_order(job="1").status_code, 403)
+
+    def test_confirm_permission_given_by_super_admin(self):
+        self.as_user(self.user_with("jobwork.view", "jobwork.stage.confirm"))
+        self.assertEqual(self.post(f"/api/jobwork/stages/{self.weaving}/confirm/").status_code, 200)
+
+    def test_confirm_permission_does_not_allow_skip(self):
+        self.as_user(self.user_with("jobwork.view", "jobwork.stage.confirm"))
+        r = self.post(f"/api/jobwork/stages/{self.weaving}/skip/", {"skip_reason_type": "not_required"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_master_permissions_are_enforced(self):
+        self.as_user(self.user_with("jobwork.view"))
+        r = self.post("/api/jobwork/categories/", {"name": "X", "code": "X", "sequence": 9})
+        self.assertEqual(r.status_code, 403)
+
+    def test_no_permission_at_all(self):
+        self.as_user(self.user_with())
+        self.assertEqual(self.client.get("/api/jobwork/orders/", **self.H).status_code, 403)
+
+
+class ReservationTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.order = self.create_order().json()
+        self.raw = Product.objects.create(
+            company=self.company, product_code="RAW-1", name="Tape",
+            category=self.product.category, product_type="raw", base_uom=self.uom,
+        )
+        self.res = StockReservation.objects.create(
+            company=self.company, sales_order=self.so, sales_order_item=self.line,
+            product=self.raw, uom=self.uom, reserved_qty=D("50"),
+        )
+
+    def test_list_and_release(self):
+        rows = self.client.get(f"/api/jobwork/orders/{self.order['id']}/reservations/", **self.H).json()
+        self.assertEqual(len(rows), 1)
+        self.assertFalse(rows[0]["is_released"])
+
+        r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {})
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertEqual(r.json()["released_count"], 1)
+        self.res.refresh_from_db()
+        self.assertTrue(self.res.is_released)
+        self.assertEqual(self.res.released_by, self.admin)
+
+        # nothing left to release
+        self.assertEqual(self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {}).status_code, 400)
+
+    def test_release_needs_permission(self):
+        self.client.force_authenticate(self.user_with("jobwork.view", "jobwork.order.edit"))
+        r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {})
+        self.assertEqual(r.status_code, 403)
+        self.client.force_authenticate(self.user_with("jobwork.view", "jobwork.reservation.manage"))
+        r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {})
+        self.assertEqual(r.status_code, 200)
+
+    def test_release_selected_only(self):
+        other = StockReservation.objects.create(
+            company=self.company, sales_order=self.so, sales_order_item=self.line,
+            product=self.raw, uom=self.uom, reserved_qty=D("5"),
+        )
+        r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {"reservation_ids": [other.id]})
+        self.assertEqual(r.json()["released_count"], 1)
+        self.res.refresh_from_db()
+        self.assertFalse(self.res.is_released)
+
+
+class MasterTests(Base):
+    """Phase 1 – masters."""
+
+    def cat(self, code):
+        return JobWorkCategory.objects.get(code=code)
+
+    def test_seed_creates_four_categories_in_order(self):
+        rows = self.client.get("/api/jobwork/categories/", **self.H).json()["results"]
+        self.assertEqual([r["sequence"] for r in rows], [1, 2, 3, 4])
+
+    def test_type_worker_rate_flow(self):
+        t = self.post("/api/jobwork/types/", {
+            "category": self.cat("CUT_ASSEMBLY").id, "name": "Cut & Mount", "code": "cut_mount",
+            "uom": self.uom.id, "default_rate": "0.14"})
+        self.assertEqual(t.status_code, 201, t.json())
+        self.assertEqual(t.json()["code"], "CUT_MOUNT")
+        dup = self.post("/api/jobwork/types/", {
+            "category": self.cat("CUT_ASSEMBLY").id, "name": "x", "code": "cut_mount", "uom": self.uom.id})
+        self.assertEqual(dup.status_code, 400)
+
+        w = self.post("/api/jobwork/workers/", {"name": "C.S. Zippers", "phone": "99",
+                                                "categories": [self.cat("CUT_ASSEMBLY").id]})
+        self.assertEqual(w.status_code, 201, w.json())
+        self.assertEqual(w.json()["worker_code"], "JWK-0001")
+        w2 = self.post("/api/jobwork/workers/", {"name": "Second", "phone": "98"})
+        self.assertEqual(w2.json()["worker_code"], "JWK-0002")
+
+        r = self.post("/api/jobwork/rates/", {"worker": w.json()["id"], "job_type": t.json()["id"],
+                                              "rate": "0.6", "effective_date": "2026-01-01"})
+        self.assertEqual(r.status_code, 201, r.json())
+        cur = self.client.get(
+            f"/api/jobwork/rates/current/?worker={w.json()['id']}&job_type={t.json()['id']}", **self.H).json()
+        self.assertEqual((cur["source"], float(cur["rate"])), ("worker_rate", 0.6))
+        cur2 = self.client.get(
+            f"/api/jobwork/rates/current/?worker={w2.json()['id']}&job_type={t.json()['id']}", **self.H).json()
+        self.assertEqual((cur2["source"], float(cur2["rate"])), ("default_rate", 0.14))
+
+        bad = self.post("/api/jobwork/rates/", {"worker": w.json()["id"], "job_type": t.json()["id"],
+                                                "rate": "-1", "effective_date": "2026-01-01"})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_worker_code_not_reused_after_delete(self):
+        w = self.post("/api/jobwork/workers/", {"name": "A", "phone": "1"}).json()
+        self.client.delete(f"/api/jobwork/workers/{w['id']}/", **self.H)
+        again = self.post("/api/jobwork/workers/", {"name": "B", "phone": "2"}).json()
+        self.assertNotEqual(w["worker_code"], again["worker_code"])
+
+    def test_roll_spec_one_per_item(self):
+        a = self.post("/api/jobwork/roll-specs/", {"product": self.product.id, "inches_per_roll": "7200"})
+        self.assertEqual(a.status_code, 201, a.json())
+        self.assertEqual(D(a.json()["extra_percent"]), D("2"))
+        b = self.post("/api/jobwork/roll-specs/", {"product": self.product.id, "inches_per_roll": "7200"})
+        self.assertEqual(b.status_code, 400)
+        c = self.post("/api/jobwork/roll-specs/", {"product": self.product.id, "inches_per_roll": "0"})
+        self.assertEqual(c.status_code, 400)
+
+    def test_category_used_in_orders_cannot_be_deleted(self):
+        self.create_order()
+        r = self.client.delete(f"/api/jobwork/categories/{self.cat('WEAVING').id}/", **self.H)
+        self.assertEqual(r.status_code, 400)
+
+    def test_worker_cannot_use_other_company_category(self):
+        other = Company.objects.create(name="Other")
+        self.admin.companies.add(other)
+        r = self.client.post("/api/jobwork/workers/", {"name": "X", "phone": "1",
+                             "categories": [self.cat("WEAVING").id]}, format="json",
+                             HTTP_X_COMPANY_ID=str(other.id))
+        self.assertEqual(r.status_code, 400)
+
+
+class AdminRoleAndSetupTests(Base):
+    """
+    Real-life case: the company's 'admin' role was created long before Job Work,
+    so it has no jobwork permissions.  The screen treats 'admin' as full access,
+    so the API must do the same.
+    """
+
+    def admin_role_user(self, role_name="admin"):
+        u = User.objects.create_user(f"adm{User.objects.count()}", password="x")
+        u.companies.add(self.company)
+        role, _ = Role.objects.get_or_create(name=role_name, company=self.company)
+        UserRole.objects.create(user=u, role=role)
+        return u
+
+    def test_admin_role_without_permission_rows_can_use_masters(self):
+        self.client.force_authenticate(self.admin_role_user())
+        self.assertEqual(self.client.get("/api/jobwork/categories/", **self.H).status_code, 200)
+        r = self.post("/api/jobwork/workers/", {"name": "Via admin role", "phone": "1"})
+        self.assertEqual(r.status_code, 201, r.json())
+
+    def test_admin_role_name_is_case_insensitive(self):
+        self.client.force_authenticate(self.admin_role_user("Admin"))
+        self.assertEqual(self.client.get("/api/jobwork/workers/", **self.H).status_code, 200)
+
+    def test_admin_role_can_confirm_stages(self):
+        order = self.create_order().json()
+        self.client.force_authenticate(self.admin_role_user())
+        sid = self.stage(order, "WEAVING")["id"]
+        self.assertEqual(self.post(f"/api/jobwork/stages/{sid}/confirm/").status_code, 200)
+
+    def test_other_role_still_needs_permission(self):
+        self.client.force_authenticate(self.user_with())
+        r = self.client.get("/api/jobwork/workers/", **self.H)
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("jobwork.view", r.json()["detail"])
+
+    def test_missing_company_header_gives_clear_message(self):
+        r = self.client.get("/api/jobwork/workers/")
+        self.assertEqual(r.status_code, 403)
+
+    def test_status_endpoint_for_user_without_permission(self):
+        self.client.force_authenticate(self.user_with())
+        r = self.client.get("/api/jobwork/status/", **self.H)
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertFalse(d["is_admin"])
+        self.assertFalse(d["access"]["jobwork.view"])
+        self.assertTrue(d["permissions_ready"])
+        self.assertEqual(d["categories_count"], 4)
+
+    def test_setup_runs_for_admin_and_is_repeatable(self):
+        JobWorkCategory.all_objects.all().delete()
+        Permission.objects.filter(code__startswith="jobwork.").delete()
+        role_user = self.admin_role_user()
+        self.client.force_authenticate(role_user)
+
+        st = self.client.get("/api/jobwork/status/", **self.H).json()
+        self.assertFalse(st["permissions_ready"])
+        self.assertEqual(st["categories_count"], 0)
+
+        r = self.post("/api/jobwork/setup/")
+        self.assertEqual(r.status_code, 200, r.json())
+        self.assertEqual(len(r.json()["permissions_created"]), 8)
+        self.assertEqual(len(r.json()["categories_created"]), 4)
+        self.assertEqual(r.json()["admin_roles_updated"], 1)
+
+        again = self.post("/api/jobwork/setup/").json()
+        self.assertEqual((again["permissions_created"], again["categories_created"]), ([], []))
+
+        # admin role now really owns the permission rows (not only the bypass)
+        role = Role.objects.get(company=self.company, name="admin")
+        self.assertEqual(role.permissions.filter(code__startswith="jobwork.").count(), 8)
+
+    def test_setup_refused_for_normal_user(self):
+        self.client.force_authenticate(self.user_with("jobwork.view"))
+        self.assertEqual(self.post("/api/jobwork/setup/").status_code, 403)
+
+    def test_setup_does_not_touch_existing_categories(self):
+        cat = JobWorkCategory.objects.get(code="WEAVING")
+        cat.name = "My Weaving"
+        cat.save()
+        self.post("/api/jobwork/setup/")
+        self.assertEqual(JobWorkCategory.objects.count(), 4)
+        self.assertEqual(JobWorkCategory.objects.get(code="WEAVING").name, "My Weaving")
