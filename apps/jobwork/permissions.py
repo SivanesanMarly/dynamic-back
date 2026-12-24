@@ -70,17 +70,25 @@ class JobWorkPermission(BasePermission):
             return False
 
         action = getattr(view, "action", None)
-        if action in (None, "metadata"):
+        if action == "metadata" or request.method == "OPTIONS":
             return True
 
         mapping = getattr(view, "permission_map", {})
-        code = mapping.get(action, mapping.get("*"))
+        if action is None:
+            method_key = request.method.lower()
+            code = mapping.get(method_key, mapping.get("*"))
+        else:
+            code = mapping.get(action, mapping.get("*"))
         if not code:
             return False
 
         company = getattr(request, "company", None)
         if company is None:
             self.message = "Company not specified. Please select a company and try again."
+            return False
+
+        if not user.is_superuser and not user.companies.filter(pk=company.pk).exists():
+            self.message = "You do not have access to the selected company."
             return False
 
         if has_jobwork_permission(user, company, code):

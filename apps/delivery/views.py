@@ -433,12 +433,17 @@ class JobWorkChallanViewSet(viewsets.ModelViewSet):
         qs = JobWorkChallan.objects.filter(
             company=_company(self.request)
         ).select_related(
-            "warehouse", "department", "supplier", "sent_by"
+            "warehouse", "department", "supplier", "sent_by",
+            "job_work_order", "job_work_assignment__worker",
         ).prefetch_related("items__product", "items__uom")
 
         search = self.request.query_params.get("search")
         if search:
-            qs = qs.filter(Q(dc_number__icontains=search) | Q(supplier__name__icontains=search))
+            qs = qs.filter(
+                Q(dc_number__icontains=search)
+                | Q(supplier__name__icontains=search)
+                | Q(job_work_order__order_number__icontains=search)
+            )
         status_filter = self.request.query_params.get("status")
         if status_filter:
             qs = qs.filter(status=status_filter)
@@ -448,6 +453,12 @@ class JobWorkChallanViewSet(viewsets.ModelViewSet):
         supplier_id = self.request.query_params.get("supplier")
         if supplier_id:
             qs = qs.filter(supplier_id=supplier_id)
+        jwo_id = self.request.query_params.get("job_work_order")
+        if jwo_id:
+            qs = qs.filter(job_work_order_id=jwo_id)
+        jwa_id = self.request.query_params.get("job_work_assignment")
+        if jwa_id:
+            qs = qs.filter(job_work_assignment_id=jwa_id)
         return qs.order_by("-dc_date", "-id")
 
     def perform_create(self, serializer):

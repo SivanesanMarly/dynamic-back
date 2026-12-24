@@ -418,6 +418,14 @@ class JobWorkChallan(CompanyAwareModel, BaseModel):
         "accounting.FinancialYear", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="job_work_challans",
     )
+    job_work_order = models.ForeignKey(
+        "jobwork.JobWorkOrder", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="delivery_challans",
+    )
+    job_work_assignment = models.ForeignKey(
+        "jobwork.JobWorkAssignment", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="delivery_challans",
+    )
 
     class Meta:
         db_table = "job_work_challans"
@@ -425,6 +433,7 @@ class JobWorkChallan(CompanyAwareModel, BaseModel):
             models.Index(fields=["company", "status"]),
             models.Index(fields=["company", "dc_date"]),
             models.Index(fields=["company", "supplier"]),
+            models.Index(fields=["company", "job_work_order"]),
         ]
 
     def save(self, *args, **kwargs):

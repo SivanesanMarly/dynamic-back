@@ -185,7 +185,16 @@ def _parse_ids(raw):
 class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
         "sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by"
-    ).prefetch_related("stages__category", "stages__uom")
+    ).prefetch_related(
+        "stages__category",
+        "stages__uom",
+        "stages__assignments__worker",
+        "stages__assignments__job_type__uom",
+        "stages__assignments__receipts",
+        "stages__assignments__issues",
+        "stages__job_sheet__bom",
+        "stages__job_sheet__lines__product",
+    )
     serializer_class = JobWorkOrderSerializer
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = ["status", "sales_order", "product", "sales_order_item"]
@@ -336,7 +345,18 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
         order = (
             JobWorkOrder.objects.filter(company=self.get_company())
             .select_related("sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by")
-            .prefetch_related("stages__category", "stages__uom", "logs__stage__category", "logs__performed_by")
+            .prefetch_related(
+                "stages__category",
+                "stages__uom",
+                "stages__assignments__worker",
+                "stages__assignments__job_type__uom",
+                "stages__assignments__receipts",
+                "stages__assignments__issues",
+                "stages__job_sheet__bom",
+                "stages__job_sheet__lines__product",
+                "logs__stage__category",
+                "logs__performed_by",
+            )
             .get(pk=order_id)
         )
         return Response(JobWorkOrderDetailSerializer(order, context=self.get_serializer_context()).data)
@@ -430,24 +450,174 @@ class JobWorkSetupView(CompanyScopedAPIView):
         return Response(run_setup(company))
 
 
-class JobWorkOperationsView(CompanyScopedAPIView):
-    """Phase 3-7 transactional endpoints; every ID is tenant-scoped."""
+class JobWorkDashboardView(CompanyScopedAPIView):
+    """GET /api/jobwork/dashboard/ — Control Tower KPIs, stage pipeline, and worker scorecard."""
+
     permission_classes = [JobWorkPermission]
-    permission_map = {"*": PERM_ORDER_EDIT}
+    permission_map = {"get": PERM_VIEW}
+
+    def get(self, request):
+        company = self.get_company()
+        return Response(operations.get_dashboard_analytics(company))
+
+
+def _operation_queryset(company, resource):
+    if resource == "assignments":
+        return (
+            JobWorkAssignment.objects.filter(stage__job_order__company=company)
+            .select_related(
+                "worker",
+                "job_type__uom",
+                "stage__category",
+                "stage__job_order__product",
+                "stage__job_order__uom",
+                "stage__job_order__sales_order__customer",
+            )
+            .prefetch_related("receipts", "issues"),
+            JobWorkAssignmentSerializer,
+        )
+    if resource == "issues":
+        return (
+            JobWorkIssue.objects.filter(company=company)
+            .select_related(
+                "warehouse",
+                "posted_by",
+                "delivery_challan",
+                "assignment__worker",
+                "assignment__job_type",
+                "assignment__stage__category",
+                "assignment__stage__job_order__sales_order",
+                "assignment__stage__job_order__product",
+            )
+            .prefetch_related("lines__product", "lines__uom"),
+            JobWorkIssueSerializer,
+        )
+    if resource == "receipts":
+        return (
+            JobWorkStageReceipt.objects.filter(company=company)
+            .select_related(
+                "warehouse",
+                "output_product",
+                "uom",
+                "received_by",
+                "assignment__worker",
+                "assignment__job_type",
+                "assignment__stage__category",
+                "assignment__stage__job_order",
+            )
+            .prefetch_related("shortages", "bill_lines__bill"),
+            JobWorkStageReceiptSerializer,
+        )
+    if resource == "shortages":
+        return (
+            JobWorkShortage.objects.filter(assignment__stage__job_order__company=company).select_related(
+                "receipt",
+                "waived_by",
+                "assignment__worker",
+                "assignment__stage__category",
+                "assignment__stage__job_order",
+            ),
+            JobWorkShortageSerializer,
+        )
+    if resource == "sheets":
+        return (
+            JobWorkJobSheet.objects.filter(stage__job_order__company=company)
+            .select_related(
+                "bom",
+                "generated_by",
+                "stage__category",
+                "stage__uom",
+                "stage__job_order__product",
+                "stage__job_order__sales_order__customer",
+            )
+            .prefetch_related("lines__product"),
+            JobWorkJobSheetSerializer,
+        )
+    if resource == "bills":
+        return (
+            JobWorkBill.objects.filter(company=company)
+            .select_related("worker", "created_by", "approved_by", "paid_by")
+            .prefetch_related(
+                "lines__receipt__output_product",
+                "lines__receipt__uom",
+                "lines__assignment__job_type",
+                "lines__assignment__stage__category",
+                "lines__assignment__stage__job_order",
+            ),
+            JobWorkBillSerializer,
+        )
+    raise DRFValidationError("Unknown job work resource.")
+
+
+class JobWorkOperationsView(CompanyScopedAPIView):
+    """Phase 3-7 transactional list/create endpoints; strictly RBAC & tenant-scoped."""
+
+    permission_classes = [JobWorkPermission]
+    permission_map = {"get": PERM_VIEW, "post": PERM_ORDER_EDIT}
 
     def get(self, request, resource):
         company = self.get_company()
-        mapping = {
-            "assignments": (JobWorkAssignment.objects.filter(stage__job_order__company=company), JobWorkAssignmentSerializer),
-            "issues": (JobWorkIssue.objects.filter(company=company), JobWorkIssueSerializer),
-            "receipts": (JobWorkStageReceipt.objects.filter(company=company), JobWorkStageReceiptSerializer),
-            "shortages": (JobWorkShortage.objects.filter(assignment__stage__job_order__company=company), JobWorkShortageSerializer),
-            "sheets": (JobWorkJobSheet.objects.filter(stage__job_order__company=company), JobWorkJobSheetSerializer),
-            "bills": (JobWorkBill.objects.filter(company=company), JobWorkBillSerializer),
-        }
-        if resource not in mapping:
-            raise DRFValidationError("Unknown job work resource.")
-        qs, serializer = mapping[resource]
+        qs, serializer = _operation_queryset(company, resource)
+
+        order_id = request.query_params.get("order")
+        stage_id = request.query_params.get("stage")
+        worker_id = request.query_params.get("worker")
+        status_filter = request.query_params.get("status")
+        unbilled = request.query_params.get("unbilled")
+
+        if resource == "assignments":
+            if order_id:
+                qs = qs.filter(stage__job_order_id=order_id)
+            if stage_id:
+                qs = qs.filter(stage_id=stage_id)
+            if worker_id:
+                qs = qs.filter(worker_id=worker_id)
+            if status_filter:
+                qs = qs.filter(status=status_filter)
+        elif resource == "issues":
+            if order_id:
+                qs = qs.filter(assignment__stage__job_order_id=order_id)
+            if stage_id:
+                qs = qs.filter(assignment__stage_id=stage_id)
+            if worker_id:
+                qs = qs.filter(assignment__worker_id=worker_id)
+            if status_filter:
+                qs = qs.filter(status=status_filter)
+        elif resource == "receipts":
+            if order_id:
+                qs = qs.filter(assignment__stage__job_order_id=order_id)
+            if stage_id:
+                qs = qs.filter(assignment__stage_id=stage_id)
+            if worker_id:
+                qs = qs.filter(assignment__worker_id=worker_id)
+            if unbilled and unbilled.lower() == "true":
+                qs = qs.exclude(
+                    bill_lines__bill__status__in=[
+                        JobWorkBill.STATUS_DRAFT,
+                        JobWorkBill.STATUS_APPROVED,
+                        JobWorkBill.STATUS_PAID,
+                    ]
+                )
+        elif resource == "shortages":
+            if order_id:
+                qs = qs.filter(assignment__stage__job_order_id=order_id)
+            if worker_id:
+                qs = qs.filter(assignment__worker_id=worker_id)
+            if status_filter == "waived":
+                qs = qs.filter(is_waived=True)
+            elif status_filter == "active":
+                qs = qs.filter(is_waived=False)
+        elif resource == "sheets":
+            if order_id:
+                qs = qs.filter(stage__job_order_id=order_id)
+            if stage_id:
+                qs = qs.filter(stage_id=stage_id)
+        elif resource == "bills":
+            if worker_id:
+                qs = qs.filter(worker_id=worker_id)
+            if status_filter:
+                qs = qs.filter(status=status_filter)
+
         return Response(serializer(qs, many=True, context={"request": request}).data)
 
     def post(self, request, resource):
@@ -456,38 +626,191 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             stage = JobWorkStage.objects.filter(job_order__company=company, pk=data.get("stage")).first()
             worker = JobWorker.objects.filter(company=company, pk=data.get("worker")).first()
             job_type = JobWorkType.objects.filter(company=company, pk=data.get("job_type")).first()
-            if not all((stage, worker, job_type)): raise DRFValidationError("Invalid stage, worker or job type.")
-            row = operations.assign(stage, worker, job_type, data.get("assigned_qty"), data.get("rate", 0), request.user, data.get("due_date"), data.get("notes", ""))
-            return Response(JobWorkAssignmentSerializer(row).data, status=http.HTTP_201_CREATED)
+            if not all((stage, worker, job_type)):
+                raise DRFValidationError("Invalid stage, worker or job type.")
+            row = operations.assign(
+                stage,
+                worker,
+                job_type,
+                data.get("assigned_qty"),
+                data.get("rate"),
+                request.user,
+                data.get("due_date") or None,
+                data.get("notes", ""),
+            )
+            return Response(JobWorkAssignmentSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
+
         if resource == "issues":
-            assignment = JobWorkAssignment.objects.filter(stage__job_order__company=company, pk=data.get("assignment")).first()
+            assignment = JobWorkAssignment.objects.filter(
+                stage__job_order__company=company, pk=data.get("assignment")
+            ).first()
+            from apps.delivery.models import JobWorkChallan
             from apps.inventory.models import Warehouse
+            from apps.product.models import Product, UnitOfMeasure
+
             warehouse = Warehouse.objects.filter(company=company, pk=data.get("warehouse")).first()
-            if not assignment or not warehouse: raise DRFValidationError("Invalid assignment or warehouse.")
+            if not assignment or not warehouse:
+                raise DRFValidationError("Invalid assignment or warehouse.")
+            delivery_challan = None
+            if data.get("delivery_challan"):
+                delivery_challan = JobWorkChallan.objects.filter(
+                    company=company, pk=data.get("delivery_challan")
+                ).first()
+                if not delivery_challan:
+                    raise DRFValidationError({"delivery_challan": "Invalid delivery challan."})
             lines = []
-            from apps.product.models import Product, UnitOfMeasure
             for x in data.get("lines", []):
-                product = Product.objects.filter(company=company, pk=x.get("product")).first(); uom = UnitOfMeasure.objects.filter(company=company, pk=x.get("uom")).first()
-                if not product or not uom: raise DRFValidationError("Invalid issue line.")
-                lines.append({"product": product, "uom": uom, "qty": x.get("qty"), "rolls_issued": x.get("rolls_issued", 0), "pullers_issued": x.get("pullers_issued", 0), "deduction_rate": x.get("deduction_rate", 0)})
-            row = operations.issue(company, assignment, warehouse, lines, request.user, data.get("issue_date") or timezone.localdate(), data.get("remarks", ""))
-            return Response(JobWorkIssueSerializer(row).data, status=http.HTTP_201_CREATED)
+                product = Product.objects.filter(company=company, pk=x.get("product")).first()
+                uom = UnitOfMeasure.objects.filter(company=company, pk=x.get("uom")).first()
+                if not product or not uom:
+                    raise DRFValidationError("Invalid issue line.")
+                lines.append(
+                    {
+                        "product": product,
+                        "uom": uom,
+                        "qty": x.get("qty"),
+                        "rolls_issued": x.get("rolls_issued", 0),
+                        "pullers_issued": x.get("pullers_issued", 0),
+                        "deduction_rate": x.get("deduction_rate", 0),
+                    }
+                )
+            row = operations.issue(
+                company,
+                assignment,
+                warehouse,
+                lines,
+                request.user,
+                data.get("issue_date") or timezone.localdate(),
+                data.get("remarks", ""),
+                expected_return_date=data.get("expected_return_date") or None,
+                transport_name=data.get("transport_name", ""),
+                lr_number=data.get("lr_number", ""),
+                vehicle_number=data.get("vehicle_number", ""),
+                driver_name=data.get("driver_name", ""),
+                delivery_challan=delivery_challan,
+            )
+            return Response(JobWorkIssueSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
+
         if resource == "receipts":
-            assignment = JobWorkAssignment.objects.filter(stage__job_order__company=company, pk=data.get("assignment")).first()
+            assignment = JobWorkAssignment.objects.filter(
+                stage__job_order__company=company, pk=data.get("assignment")
+            ).first()
             from apps.inventory.models import Warehouse
             from apps.product.models import Product, UnitOfMeasure
-            warehouse = Warehouse.objects.filter(company=company, pk=data.get("warehouse")).first(); product = Product.objects.filter(company=company, pk=data.get("output_product")).first(); uom = UnitOfMeasure.objects.filter(company=company, pk=data.get("uom")).first()
-            if not all((assignment, warehouse, product, uom)): raise DRFValidationError("Invalid receipt fields.")
-            row = operations.receive(company, assignment, warehouse, product, uom, data.get("good_qty"), data.get("waste_qty", 0), data.get("rejected_qty", 0), data.get("rolls_used", 0), data.get("pullers_used", 0), request.user, data.get("receipt_date") or timezone.localdate(), data.get("remarks", ""))
-            return Response(JobWorkStageReceiptSerializer(row).data, status=http.HTTP_201_CREATED)
+
+            warehouse = Warehouse.objects.filter(company=company, pk=data.get("warehouse")).first()
+            product = Product.objects.filter(company=company, pk=data.get("output_product")).first()
+            uom = UnitOfMeasure.objects.filter(company=company, pk=data.get("uom")).first()
+            if not all((assignment, warehouse, product, uom)):
+                raise DRFValidationError("Invalid receipt fields.")
+            row = operations.receive(
+                company,
+                assignment,
+                warehouse,
+                product,
+                uom,
+                data.get("good_qty", 0),
+                data.get("waste_qty", 0),
+                data.get("rejected_qty", 0),
+                data.get("rolls_used", 0),
+                data.get("pullers_used", 0),
+                request.user,
+                data.get("receipt_date") or timezone.localdate(),
+                data.get("remarks", ""),
+            )
+            return Response(JobWorkStageReceiptSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
+
         if resource == "sheets":
             stage = JobWorkStage.objects.filter(job_order__company=company, pk=data.get("stage")).first()
-            if not stage: raise DRFValidationError("Invalid stage.")
-            row = operations.generate_job_sheet(stage, data.get("cut_length_inches"), request.user)
-            return Response(JobWorkJobSheetSerializer(row).data)
+            if not stage:
+                raise DRFValidationError("Invalid stage.")
+            row = operations.generate_job_sheet(
+                stage,
+                data.get("cut_length_inches"),
+                request.user,
+                zip_end_type=data.get("zip_end_type") or JobWorkJobSheet.ZIP_END_NONE,
+            )
+            return Response(JobWorkJobSheetSerializer(row, context={"request": request}).data)
+
         if resource == "bills":
             worker = JobWorker.objects.filter(company=company, pk=data.get("worker")).first()
-            if not worker: raise DRFValidationError("Invalid worker.")
-            row = operations.make_bill(company, worker, data.get("receipt_ids", []), request.user, data.get("bill_date") or timezone.localdate(), data.get("remarks", ""))
-            return Response(JobWorkBillSerializer(row).data, status=http.HTTP_201_CREATED)
+            if not worker:
+                raise DRFValidationError("Invalid worker.")
+            row = operations.make_bill(
+                company,
+                worker,
+                data.get("receipt_ids", []),
+                request.user,
+                data.get("bill_date") or timezone.localdate(),
+                data.get("remarks", ""),
+                gst_percent=data.get("gst_percent", 0),
+                tds_percent=data.get("tds_percent", 0),
+            )
+            return Response(JobWorkBillSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
+
         raise DRFValidationError("Unknown job work resource.")
+
+
+class JobWorkOperationDetailView(CompanyScopedAPIView):
+    """GET /api/jobwork/operations/<resource>/<int:pk>/ — Single operational record (for print & detail views)."""
+
+    permission_classes = [JobWorkPermission]
+    permission_map = {"get": PERM_VIEW}
+
+    def get(self, request, resource, pk):
+        company = self.get_company()
+        qs, serializer = _operation_queryset(company, resource)
+        obj = qs.filter(pk=pk).first()
+        if not obj and resource == "sheets":
+            # Also support fetching a cutting job sheet by stage_id for print convenience.
+            obj = qs.filter(stage_id=pk).first()
+        if not obj:
+            return Response({"detail": "Record not found."}, status=http.HTTP_404_NOT_FOUND)
+        return Response(serializer(obj, context={"request": request}).data)
+
+
+class JobWorkOperationActionView(CompanyScopedAPIView):
+    """POST /api/jobwork/operations/<resource>/<int:pk>/<str:action_name>/ — Lifecycle transitions."""
+
+    permission_classes = [JobWorkPermission]
+    permission_map = {"post": PERM_ORDER_EDIT}
+
+    def post(self, request, resource, pk, action_name):
+        company = self.get_company()
+        data = request.data or {}
+
+        if resource == "assignments" and action_name == "cancel":
+            row = operations.cancel_assignment(company, pk, request.user, data.get("reason", ""))
+            return Response(JobWorkAssignmentSerializer(row, context={"request": request}).data)
+
+        if resource == "shortages" and action_name == "waive":
+            if not has_jobwork_permission(request.user, company, PERM_STAGE_CONFIRM):
+                return Response(
+                    {"detail": f"You need the '{PERM_STAGE_CONFIRM}' permission to waive shortages."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
+            row = operations.waive_shortage(company, pk, request.user, data.get("reason", ""))
+            return Response(JobWorkShortageSerializer(row, context={"request": request}).data)
+
+        if resource == "bills" and action_name in ("approve", "pay", "cancel"):
+            if not has_jobwork_permission(request.user, company, PERM_STAGE_CONFIRM):
+                return Response(
+                    {"detail": f"You need the '{PERM_STAGE_CONFIRM}' permission to {action_name} bills."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
+            if action_name == "approve":
+                row = operations.approve_bill(company, pk, request.user)
+            elif action_name == "pay":
+                row = operations.pay_bill(
+                    company,
+                    pk,
+                    request.user,
+                    payment_mode=data.get("payment_mode", ""),
+                    payment_reference=data.get("payment_reference", ""),
+                )
+            else:
+                row = operations.cancel_bill(company, pk, request.user, data.get("reason", ""))
+            return Response(JobWorkBillSerializer(row, context={"request": request}).data)
+
+        raise DRFValidationError("Unknown operation action.")
+
