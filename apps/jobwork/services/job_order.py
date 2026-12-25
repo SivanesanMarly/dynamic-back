@@ -114,8 +114,11 @@ def refresh_states(order):
 @transaction.atomic
 def create_job_order(
     company, user, *, sales_order_item_id, qty_from_stock, qty_for_job_work,
-    delivery_mode, due_date, remarks, stages,
+    delivery_mode, due_date, remarks, stages, order_date=None, assigned_member_ids=None,
 ):
+    from django.contrib.auth import get_user_model
+    from ..permissions import is_company_admin
+
     item = (
         SalesOrderItem.objects.select_for_update()
         .select_related("sales_order", "item", "uom")
@@ -198,10 +201,20 @@ def create_job_order(
         qty_for_job_work=qty_job,
         stock_available_at_creation=stock_check.available_for_item(company, item),
         delivery_mode=delivery_mode,
+        order_date=order_date or timezone.localdate(),
         due_date=due_date or so.delivery_date,
         remarks=remarks or "",
         created_by=user,
     )
+
+    UserModel = get_user_model()
+    if assigned_member_ids is not None:
+        if not is_company_admin(user, company):
+            raise ValidationError({"assigned_members": "Only a super admin or admin can allocate members."})
+        members = list(UserModel.objects.filter(pk__in=assigned_member_ids, companies=company, is_active=True))
+        order.assigned_members.set(members)
+    elif user and not is_company_admin(user, company):
+        order.assigned_members.add(user)
 
     now = timezone.now()
     for cat, row, skip, planned, uom in prepared:
@@ -212,6 +225,7 @@ def create_job_order(
             status=S.STATUS_SKIPPED if skip else S.STATUS_LOCKED,
             planned_qty=planned,
             uom=uom,
+            start_date=row.get("start_date"),
             due_date=row.get("due_date"),
             notes=(row.get("notes") or "")[:255],
             skipped_by=user if skip else None,
@@ -223,10 +237,33 @@ def create_job_order(
     refresh_states(order)
     log(
         order, "created",
-        f"Job work order created from {so.order_number}: {qty_job} {item.uom.code} "
-        f"for job work, {qty_stock} {item.uom.code} from stock.",
+        f"Job work order created from {so.order_number} (date {order.order_date}): "
+        f"{qty_job} {item.uom.code} for job work, {qty_stock} {item.uom.code} from stock.",
         user,
     )
+    return order
+
+
+@transaction.atomic
+def allocate_members(order_id, user, member_ids):
+    from django.contrib.auth import get_user_model
+    from ..permissions import is_company_admin
+
+    order = _lock_order(order_id)
+    if not is_company_admin(user, order.company):
+        raise ValidationError("Only a super admin or company admin can allocate members to job work.")
+
+    UserModel = get_user_model()
+    unique_ids = list(dict.fromkeys(int(x) for x in (member_ids or [])))
+    members = list(
+        UserModel.objects.filter(pk__in=unique_ids, companies=order.company, is_active=True)
+    )
+    if len(members) != len(unique_ids):
+        raise ValidationError({"member_ids": "One or more selected users do not belong to this company."})
+
+    order.assigned_members.set(members)
+    names = ", ".join(m.get_full_name() or m.username for m in members) or "None (Admin only)"
+    log(order, "members_allocated", f"Allocated job work to: {names}.", user)
     return order
 
 
@@ -265,6 +302,9 @@ def update_order(order_id, user, data):
             changed.append(f"delivery mode -> {data['delivery_mode']}")
         order.delivery_mode = data["delivery_mode"]
 
+    if "order_date" in data and data["order_date"]:
+        order.order_date = data["order_date"]
+        changed.append(f"order date -> {data['order_date']}")
     if "due_date" in data:
         order.due_date = data["due_date"]
         changed.append("due date")
@@ -326,6 +366,9 @@ def update_stage(stage_id, user, data):
         uom = _uom(order.company, data["uom"])
         stage.uom = uom
         changes.append("unit")
+    if "start_date" in data:
+        stage.start_date = data["start_date"]
+        changes.append("start date")
     if "due_date" in data:
         stage.due_date = data["due_date"]
         changes.append("due date")

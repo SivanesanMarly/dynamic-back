@@ -350,7 +350,9 @@ class PermissionTests(Base):
         self.assertEqual(self.create_order(job="1").status_code, 403)
 
     def test_confirm_permission_given_by_super_admin(self):
-        self.as_user(self.user_with("jobwork.view", "jobwork.stage.confirm"))
+        u = self.user_with("jobwork.view", "jobwork.stage.confirm")
+        JobWorkOrder.objects.get(pk=self.order["id"]).assigned_members.add(u)
+        self.as_user(u)
         self.assertEqual(self.post(f"/api/jobwork/stages/{self.weaving}/confirm/").status_code, 200)
 
     def test_confirm_permission_does_not_allow_skip(self):
@@ -400,7 +402,9 @@ class ReservationTests(Base):
         self.client.force_authenticate(self.user_with("jobwork.view", "jobwork.order.edit"))
         r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {})
         self.assertEqual(r.status_code, 403)
-        self.client.force_authenticate(self.user_with("jobwork.view", "jobwork.reservation.manage"))
+        u_rel = self.user_with("jobwork.view", "jobwork.reservation.manage")
+        JobWorkOrder.objects.get(pk=self.order["id"]).assigned_members.add(u_rel)
+        self.client.force_authenticate(u_rel)
         r = self.post(f"/api/jobwork/orders/{self.order['id']}/release-reservations/", {})
         self.assertEqual(r.status_code, 200)
 
@@ -857,4 +861,188 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(dash["orders"]["total"], 1)
         self.assertEqual(dash["operations"]["linked_delivery_challans"], 1)
         self.assertEqual(len(dash["stage_pipeline"]), 4)
+        self.assertIn("daily_trend", dash)
+        self.assertIn("member_workload", dash)
+
+    def test_member_allocation_and_strict_visibility_isolation(self):
+        # Create two non-admin company members with view + edit permissions
+        m1 = self.user_with("jobwork.view", "jobwork.order.edit")
+        m2 = self.user_with("jobwork.view", "jobwork.order.edit")
+
+        # Super admin can list allocatable company members; non-admin gets 403
+        members_res = self.client.get("/api/jobwork/members/", **self.H)
+        self.assertEqual(members_res.status_code, 200)
+        member_ids = {m["id"] for m in members_res.json()}
+        self.assertIn(m1.id, member_ids)
+        self.assertIn(m2.id, member_ids)
+
+        # Create a second order allocated directly to m2 at creation
+        order_b = self.create_order(
+            job="80",
+            order_date="2026-12-20",
+            assigned_members=[m2.id],
+        ).json()
+        self.assertEqual(order_b["order_date"], "2026-12-20")
+        self.assertEqual(order_b["assigned_members"], [m2.id])
+
+        # Allocate self.order (Order A) to m1 via allocate-members endpoint
+        alloc_res = self.post(
+            f"/api/jobwork/orders/{self.order['id']}/allocate-members/",
+            {"member_ids": [m1.id]},
+        )
+        self.assertEqual(alloc_res.status_code, 200, alloc_res.json())
+        self.assertEqual(alloc_res.json()["assigned_members"], [m1.id])
+
+        # Create an assignment under Order A and one under Order B
+        a1 = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": self.weaving_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "25",
+                "assigned_date": "2026-12-18",
+            },
+        ).json()
+        b_stage_id = self.stage(order_b, "WEAVING")["id"]
+        a2 = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": b_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "20",
+                "assigned_date": "2026-12-21",
+            },
+        ).json()
+
+        # Super admin sees both orders and member_workload breakdown
+        admin_orders = self.client.get("/api/jobwork/orders/", **self.H).json()["results"]
+        self.assertEqual(len(admin_orders), 2)
+        admin_dash = self.client.get("/api/jobwork/dashboard/", **self.H).json()
+        self.assertTrue(admin_dash["is_admin_scope"])
+        self.assertEqual(admin_dash["orders"]["total"], 2)
+        self.assertGreaterEqual(len(admin_dash["member_workload"]), 2)
+
+        # Member 1 sees ONLY Order A and Assignment 1; gets 404 on Order B & 403 on allocate-members / members list
+        self.client.force_authenticate(m1)
+        self.assertEqual(self.client.get("/api/jobwork/members/", **self.H).status_code, 403)
+        self.assertEqual(
+            self.post(
+                f"/api/jobwork/orders/{self.order['id']}/allocate-members/",
+                {"member_ids": [m1.id, m2.id]},
+            ).status_code,
+            403,
+        )
+        m1_orders = self.client.get("/api/jobwork/orders/", **self.H).json()["results"]
+        self.assertEqual([o["id"] for o in m1_orders], [self.order["id"]])
+        self.assertEqual(self.client.get(f"/api/jobwork/orders/{order_b['id']}/", **self.H).status_code, 404)
+
+        m1_assigns = self.client.get("/api/jobwork/operations/assignments/", **self.H).json()
+        self.assertEqual([x["id"] for x in m1_assigns], [a1["id"]])
+        self.assertEqual(
+            self.client.get(f"/api/jobwork/operations/assignments/{a2['id']}/", **self.H).status_code,
+            404,
+        )
+        # m1 cannot create an assignment on Order B
+        forbid_assign = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": b_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "10",
+            },
+        )
+        self.assertEqual(forbid_assign.status_code, 403)
+
+        # m1 dashboard only counts their allocated order
+        m1_dash = self.client.get("/api/jobwork/dashboard/", **self.H).json()
+        self.assertFalse(m1_dash["is_admin_scope"])
+        self.assertEqual(m1_dash["orders"]["total"], 1)
+        self.assertEqual(m1_dash["member_workload"], [])
+
+    def test_explicit_dates_and_date_range_filters_and_chart_analytics(self):
+        # Create two dated orders
+        o1 = self.create_order(job="40", order_date="2026-12-01").json()
+        o2 = self.create_order(job="60", order_date="2026-12-15").json()
+
+        # Filter orders by date_from / date_to
+        dec1_to_10 = self.client.get(
+            "/api/jobwork/orders/?date_from=2026-12-01&date_to=2026-12-10", **self.H
+        ).json()["results"]
+        self.assertEqual([o["id"] for o in dec1_to_10], [o1["id"]])
+
+        # Create dated assignment, issue, receipt, sheet, bill, and delivery DC
+        s1_id = self.stage(o1, "WEAVING")["id"]
+        s2_id = self.stage(o2, "WEAVING")["id"]
+        a1 = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": s1_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "40",
+                "assigned_date": "2026-12-02",
+            },
+        ).json()
+        self.assertEqual(a1["assigned_date"], "2026-12-02")
+
+        a2 = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": s2_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "60",
+                "assigned_date": "2026-12-16",
+            },
+        ).json()
+
+        # Filter assignments by date range
+        filtered_a = self.client.get(
+            "/api/jobwork/operations/assignments/?date_from=2026-12-10&date_to=2026-12-20", **self.H
+        ).json()
+        self.assertEqual([x["id"] for x in filtered_a], [a2["id"]])
+
+        # Sheet with explicit sheet_date & filter
+        sh = self.post(
+            "/api/jobwork/operations/sheets/",
+            {"stage": s1_id, "cut_length_inches": "6", "sheet_date": "2026-12-03"},
+        ).json()
+        self.assertEqual(sh["sheet_date"], "2026-12-03")
+        self.assertEqual(
+            len(self.client.get("/api/jobwork/operations/sheets/?date_from=2026-12-01&date_to=2026-12-05", **self.H).json()),
+            1,
+        )
+        self.assertEqual(
+            len(self.client.get("/api/jobwork/operations/sheets/?date_from=2026-12-10", **self.H).json()),
+            0,
+        )
+
+        # Delivery DC date filter
+        self.post(
+            "/api/delivery/job-work-dc/",
+            {
+                "dc_date": "2026-12-04",
+                "warehouse": self.wh1.id,
+                "supplier": self.supplier.id,
+                "job_work_order": o1["id"],
+                "items": [{"product": self.raw_product.id, "uom": self.roll_uom.id, "quantity_sent": "2", "remarks": ""}],
+            },
+        )
+        dc_hit = self.client.get("/api/delivery/job-work-dc/?date_from=2026-12-01&date_to=2026-12-05", **self.H).json()
+        dc_miss = self.client.get("/api/delivery/job-work-dc/?date_from=2026-12-10", **self.H).json()
+        self.assertEqual(len(dc_hit["results"] if isinstance(dc_hit, dict) else dc_hit), 1)
+        self.assertEqual(len(dc_miss["results"] if isinstance(dc_miss, dict) else dc_miss), 0)
+
+        # Dashboard date range filter scopes orders & returns daily_trend
+        dash_filtered = self.client.get(
+            "/api/jobwork/dashboard/?date_from=2026-12-01&date_to=2026-12-10", **self.H
+        ).json()
+        self.assertEqual(dash_filtered["orders"]["total"], 1)
+        self.assertEqual(dash_filtered["date_from"], "2026-12-01")
+        self.assertEqual(dash_filtered["date_to"], "2026-12-10")
+        self.assertTrue(any(d["date"] == "2026-12-01" and d["orders"] == 1 for d in dash_filtered["daily_trend"]))
+
 

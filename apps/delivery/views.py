@@ -459,6 +459,12 @@ class JobWorkChallanViewSet(viewsets.ModelViewSet):
         jwa_id = self.request.query_params.get("job_work_assignment")
         if jwa_id:
             qs = qs.filter(job_work_assignment_id=jwa_id)
+        date_from = self.request.query_params.get("date_from")
+        if date_from:
+            qs = qs.filter(dc_date__gte=date_from)
+        date_to = self.request.query_params.get("date_to")
+        if date_to:
+            qs = qs.filter(dc_date__lte=date_to)
         return qs.order_by("-dc_date", "-id")
 
     def perform_create(self, serializer):

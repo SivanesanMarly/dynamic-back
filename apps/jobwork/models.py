@@ -300,9 +300,16 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
     delivery_mode = models.CharField(
         max_length=10, choices=DELIVERY_MODE_CHOICES, default=DELIVERY_PARTIAL
     )
+    order_date = models.DateField(default=timezone.localdate, db_index=True)
     due_date = models.DateField(null=True, blank=True)
     status = models.CharField(
         max_length=15, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True
+    )
+    assigned_members = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="allocated_jobwork_orders",
+        help_text="Company members allocated by super admin / admin to view and work on this job order.",
     )
     remarks = models.TextField(blank=True)
 
@@ -315,7 +322,7 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
 
     class Meta:
         db_table = "jobwork_orders"
-        ordering = ["-created_at", "-id"]
+        ordering = ["-order_date", "-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["company", "order_number"],
@@ -325,6 +332,7 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         ]
         indexes = [
             models.Index(fields=["company", "status"]),
+            models.Index(fields=["company", "order_date"]),
             models.Index(fields=["company", "sales_order"]),
         ]
 
@@ -407,6 +415,7 @@ class JobWorkStage(models.Model):
     completed_qty = models.DecimalField(
         max_digits=15, decimal_places=4, null=True, blank=True
     )
+    start_date = models.DateField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
     notes = models.CharField(max_length=255, blank=True)
 
@@ -494,6 +503,7 @@ class JobWorkAssignment(models.Model):
     assigned_qty = models.DecimalField(max_digits=15, decimal_places=4)
     rate = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_OPEN, db_index=True)
+    assigned_date = models.DateField(default=timezone.localdate, db_index=True)
     due_date = models.DateField(null=True, blank=True)
     notes = models.CharField(max_length=255, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
@@ -503,7 +513,7 @@ class JobWorkAssignment(models.Model):
 
     class Meta:
         db_table = "jobwork_assignments"
-        ordering = ["-created_at", "-id"]
+        ordering = ["-assigned_date", "-created_at", "-id"]
 
     def __str__(self):
         return f"Assignment #{self.pk} · {self.worker.name}"
@@ -602,6 +612,7 @@ class JobWorkShortage(models.Model):
     receipt = models.ForeignKey(
         JobWorkStageReceipt, null=True, blank=True, on_delete=models.SET_NULL, related_name="shortages"
     )
+    shortage_date = models.DateField(default=timezone.localdate, db_index=True)
     material_name = models.CharField(max_length=150)
     issued_qty = models.DecimalField(max_digits=15, decimal_places=4)
     used_qty = models.DecimalField(max_digits=15, decimal_places=4)
@@ -621,7 +632,7 @@ class JobWorkShortage(models.Model):
 
     class Meta:
         db_table = "jobwork_shortages"
-        ordering = ["-id"]
+        ordering = ["-shortage_date", "-id"]
 
 
 class JobWorkJobSheet(models.Model):
@@ -636,6 +647,7 @@ class JobWorkJobSheet(models.Model):
 
     stage = models.OneToOneField(JobWorkStage, on_delete=models.CASCADE, related_name="job_sheet")
     bom = models.ForeignKey("bom.BOM", null=True, blank=True, on_delete=models.SET_NULL)
+    sheet_date = models.DateField(default=timezone.localdate, db_index=True)
     zip_end_type = models.CharField(max_length=15, choices=ZIP_END_CHOICES, default=ZIP_END_NONE)
     margin_inches = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0"))
     cut_length_inches = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
@@ -649,7 +661,7 @@ class JobWorkJobSheet(models.Model):
 
     class Meta:
         db_table = "jobwork_job_sheets"
-        ordering = ["-generated_at", "-id"]
+        ordering = ["-sheet_date", "-generated_at", "-id"]
 
 
 class JobWorkJobSheetLine(models.Model):
