@@ -355,7 +355,7 @@ def confirm_stage(stage_id, user, completed_qty=None, remarks=""):
     # Once work has been allocated externally, confirmation is only allowed
     # after every worker allocation is fully received.  This preserves the
     # client-required explicit confirmation gate between process stages.
-    assignments = list(stage.assignments.all())
+    assignments = list(stage.assignments.exclude(status="cancelled"))
     if assignments and any(a.status != "received" for a in assignments):
         raise ValidationError("Receive all assigned worker quantities before confirming this stage.")
 

@@ -14,55 +14,356 @@ from .models import (
 )
 
 
+def _op_user_name(user):
+    if not user:
+        return None
+    return user.get_full_name() or user.username
+
+
 class JobWorkAssignmentSerializer(serializers.ModelSerializer):
     worker_name = serializers.CharField(source="worker.name", read_only=True)
+    worker_code = serializers.CharField(source="worker.worker_code", read_only=True)
+    worker_phone = serializers.CharField(source="worker.phone", read_only=True)
     job_type_name = serializers.CharField(source="job_type.name", read_only=True)
+    job_type_code = serializers.CharField(source="job_type.code", read_only=True)
+    uom_code = serializers.CharField(source="job_type.uom.code", read_only=True, default="")
+    stage_name = serializers.CharField(source="stage.category.name", read_only=True)
+    stage_status = serializers.CharField(source="stage.status", read_only=True)
+    order_id = serializers.IntegerField(source="stage.job_order_id", read_only=True)
+    order_number = serializers.CharField(source="stage.job_order.order_number", read_only=True)
+    product_id = serializers.IntegerField(source="stage.job_order.product_id", read_only=True)
+    product_name = serializers.CharField(source="stage.job_order.product.name", read_only=True)
+    product_code = serializers.CharField(source="stage.job_order.product.product_code", read_only=True)
+    order_uom_id = serializers.IntegerField(source="stage.job_order.uom_id", read_only=True)
+    order_uom_code = serializers.CharField(source="stage.job_order.uom.code", read_only=True)
+    customer_name = serializers.CharField(source="stage.job_order.sales_order.customer.name", read_only=True)
     received_qty = serializers.SerializerMethodField()
+    pending_qty = serializers.SerializerMethodField()
+    issues_count = serializers.SerializerMethodField()
+    receipts_count = serializers.SerializerMethodField()
+    estimated_cost = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkAssignment
-        fields = "__all__"
-        read_only_fields = ["status", "created_at", "updated_at"]
-    def get_received_qty(self, obj):
+        fields = [
+            "id", "stage", "stage_name", "stage_status",
+            "order_id", "order_number", "customer_name",
+            "product_id", "product_name", "product_code",
+            "order_uom_id", "order_uom_code",
+            "worker", "worker_name", "worker_code", "worker_phone",
+            "job_type", "job_type_name", "job_type_code", "uom_code",
+            "assigned_qty", "received_qty", "pending_qty",
+            "rate", "estimated_cost", "status", "due_date", "notes",
+            "issues_count", "receipts_count",
+            "cancelled_at", "cancel_reason",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = fields
+
+    def _received(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "receipts" in obj._prefetched_objects_cache:
+            return sum((r.good_qty for r in obj.receipts.all()), 0)
         from django.db.models import Sum
         return obj.receipts.aggregate(total=Sum("good_qty"))["total"] or 0
 
+    def get_received_qty(self, obj):
+        return self._received(obj)
+
+    def get_pending_qty(self, obj):
+        rem = obj.assigned_qty - self._received(obj)
+        return rem if rem > 0 else 0
+
+    def get_issues_count(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "issues" in obj._prefetched_objects_cache:
+            return len(obj.issues.all())
+        return obj.issues.count()
+
+    def get_receipts_count(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "receipts" in obj._prefetched_objects_cache:
+            return len(obj.receipts.all())
+        return obj.receipts.count()
+
+    def get_estimated_cost(self, obj):
+        return obj.assigned_qty * obj.rate
+
 
 class JobWorkIssueSerializer(serializers.ModelSerializer):
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+    warehouse_code = serializers.CharField(source="warehouse.code", read_only=True)
+    worker_id = serializers.IntegerField(source="assignment.worker_id", read_only=True)
+    worker_name = serializers.CharField(source="assignment.worker.name", read_only=True)
+    worker_code = serializers.CharField(source="assignment.worker.worker_code", read_only=True)
+    worker_phone = serializers.CharField(source="assignment.worker.phone", read_only=True)
+    worker_address = serializers.CharField(source="assignment.worker.address", read_only=True)
+    worker_city = serializers.CharField(source="assignment.worker.city", read_only=True)
+    worker_state = serializers.CharField(source="assignment.worker.state", read_only=True)
+    worker_pincode = serializers.CharField(source="assignment.worker.pincode", read_only=True)
+    worker_gst = serializers.CharField(source="assignment.worker.gst_number", read_only=True)
+    job_type_name = serializers.CharField(source="assignment.job_type.name", read_only=True)
+    stage_id = serializers.IntegerField(source="assignment.stage_id", read_only=True)
+    stage_name = serializers.CharField(source="assignment.stage.category.name", read_only=True)
+    order_id = serializers.IntegerField(source="assignment.stage.job_order_id", read_only=True)
+    order_number = serializers.CharField(source="assignment.stage.job_order.order_number", read_only=True)
+    sales_order_number = serializers.CharField(source="assignment.stage.job_order.sales_order.order_number", read_only=True)
+    product_name = serializers.CharField(source="assignment.stage.job_order.product.name", read_only=True)
+    delivery_challan_number = serializers.CharField(source="delivery_challan.dc_number", read_only=True, default=None)
+    posted_by_name = serializers.SerializerMethodField()
+    lines = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkIssue
-        fields = "__all__"
+        fields = [
+            "id", "issue_number", "assignment",
+            "order_id", "order_number", "sales_order_number", "product_name",
+            "stage_id", "stage_name", "job_type_name",
+            "worker_id", "worker_name", "worker_code", "worker_phone",
+            "worker_address", "worker_city", "worker_state", "worker_pincode", "worker_gst",
+            "warehouse", "warehouse_name", "warehouse_code",
+            "issue_date", "expected_return_date", "status",
+            "transport_name", "lr_number", "vehicle_number", "driver_name",
+            "delivery_challan", "delivery_challan_number",
+            "remarks", "posted_by_name", "posted_at", "lines",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_posted_by_name(self, obj):
+        return _op_user_name(obj.posted_by)
+
+    def get_lines(self, obj):
+        return [
+            {
+                "id": line.id,
+                "product": line.product_id,
+                "product_name": line.product.name,
+                "product_code": line.product.product_code,
+                "uom": line.uom_id,
+                "uom_code": line.uom.code,
+                "qty": line.qty,
+                "rolls_issued": line.rolls_issued,
+                "pullers_issued": line.pullers_issued,
+                "deduction_rate": line.deduction_rate,
+            }
+            for line in obj.lines.select_related("product", "uom").all()
+        ]
 
 
 class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
+    output_product_name = serializers.CharField(source="output_product.name", read_only=True)
+    output_product_code = serializers.CharField(source="output_product.product_code", read_only=True)
+    uom_code = serializers.CharField(source="uom.code", read_only=True)
+    worker_id = serializers.IntegerField(source="assignment.worker_id", read_only=True)
+    worker_name = serializers.CharField(source="assignment.worker.name", read_only=True)
+    worker_code = serializers.CharField(source="assignment.worker.worker_code", read_only=True)
+    job_type_name = serializers.CharField(source="assignment.job_type.name", read_only=True)
+    rate = serializers.DecimalField(source="assignment.rate", max_digits=15, decimal_places=4, read_only=True)
+    stage_id = serializers.IntegerField(source="assignment.stage_id", read_only=True)
+    stage_name = serializers.CharField(source="assignment.stage.category.name", read_only=True)
+    order_id = serializers.IntegerField(source="assignment.stage.job_order_id", read_only=True)
+    order_number = serializers.CharField(source="assignment.stage.job_order.order_number", read_only=True)
+    received_by_name = serializers.SerializerMethodField()
+    yield_percent = serializers.SerializerMethodField()
+    gross_value = serializers.SerializerMethodField()
+    shortage_deduction = serializers.SerializerMethodField()
+    is_billed = serializers.SerializerMethodField()
+    bill_number = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkStageReceipt
-        fields = "__all__"
+        fields = [
+            "id", "receipt_number", "assignment",
+            "order_id", "order_number", "stage_id", "stage_name",
+            "worker_id", "worker_name", "worker_code", "job_type_name", "rate",
+            "warehouse", "warehouse_name",
+            "output_product", "output_product_name", "output_product_code",
+            "uom", "uom_code",
+            "receipt_date", "good_qty", "waste_qty", "rejected_qty",
+            "yield_percent", "rolls_used", "pullers_used",
+            "gross_value", "shortage_deduction", "is_billed", "bill_number",
+            "remarks", "received_by_name", "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_received_by_name(self, obj):
+        return _op_user_name(obj.received_by)
+
+    def get_yield_percent(self, obj):
+        total = obj.good_qty + obj.waste_qty + obj.rejected_qty
+        if not total:
+            return 100.0
+        return round(float((obj.good_qty / total) * 100), 2)
+
+    def get_gross_value(self, obj):
+        return obj.good_qty * obj.assignment.rate
+
+    def get_shortage_deduction(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "shortages" in obj._prefetched_objects_cache:
+            return sum((s.deduction_amount for s in obj.shortages.all() if not s.is_waived), 0)
+        from django.db.models import Sum
+        return obj.shortages.filter(is_waived=False).aggregate(total=Sum("deduction_amount"))["total"] or 0
+
+    def _active_bill_line(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "bill_lines" in obj._prefetched_objects_cache:
+            for bl in obj.bill_lines.all():
+                if bl.bill.status != "cancelled":
+                    return bl
+            return None
+        return obj.bill_lines.select_related("bill").exclude(bill__status="cancelled").first()
+
+    def get_is_billed(self, obj):
+        return self._active_bill_line(obj) is not None
+
+    def get_bill_number(self, obj):
+        bl = self._active_bill_line(obj)
+        return bl.bill.bill_number if bl else None
 
 
 class JobWorkShortageSerializer(serializers.ModelSerializer):
+    worker_id = serializers.IntegerField(source="assignment.worker_id", read_only=True)
+    worker_name = serializers.CharField(source="assignment.worker.name", read_only=True)
+    stage_name = serializers.CharField(source="assignment.stage.category.name", read_only=True)
+    order_id = serializers.IntegerField(source="assignment.stage.job_order_id", read_only=True)
+    order_number = serializers.CharField(source="assignment.stage.job_order.order_number", read_only=True)
+    receipt_number = serializers.CharField(source="receipt.receipt_number", read_only=True, default=None)
+    waived_by_name = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkShortage
-        fields = "__all__"
+        fields = [
+            "id", "assignment", "receipt", "receipt_number",
+            "order_id", "order_number", "stage_name",
+            "worker_id", "worker_name",
+            "material_name", "issued_qty", "used_qty", "shortage_qty",
+            "deduction_rate", "deduction_amount",
+            "is_waived", "waive_reason", "waived_by_name", "waived_at",
+        ]
+        read_only_fields = fields
+
+    def get_waived_by_name(self, obj):
+        return _op_user_name(obj.waived_by)
 
 
 class JobWorkJobSheetSerializer(serializers.ModelSerializer):
+    bom_code = serializers.CharField(source="bom.bom_code", read_only=True, default=None)
+    stage_name = serializers.CharField(source="stage.category.name", read_only=True)
+    stage_planned_qty = serializers.DecimalField(
+        source="stage.planned_qty", max_digits=15, decimal_places=4, read_only=True
+    )
+    stage_uom_code = serializers.CharField(source="stage.uom.code", read_only=True, default="")
+    order_id = serializers.IntegerField(source="stage.job_order_id", read_only=True)
+    order_number = serializers.CharField(source="stage.job_order.order_number", read_only=True)
+    sales_order_number = serializers.CharField(source="stage.job_order.sales_order.order_number", read_only=True)
+    customer_name = serializers.CharField(source="stage.job_order.sales_order.customer.name", read_only=True)
+    product_name = serializers.CharField(source="stage.job_order.product.name", read_only=True)
+    product_code = serializers.CharField(source="stage.job_order.product.product_code", read_only=True)
+    zip_end_type_display = serializers.CharField(source="get_zip_end_type_display", read_only=True)
+    generated_by_name = serializers.SerializerMethodField()
     lines = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkJobSheet
-        fields = "__all__"
+        fields = [
+            "id", "stage", "stage_name", "stage_planned_qty", "stage_uom_code",
+            "order_id", "order_number", "sales_order_number", "customer_name",
+            "product_name", "product_code",
+            "bom", "bom_code",
+            "zip_end_type", "zip_end_type_display", "margin_inches",
+            "cut_length_inches", "total_inches", "inches_per_roll",
+            "rolls_required", "extra_percent", "rolls_with_extra",
+            "generated_by", "generated_by_name", "generated_at", "lines",
+        ]
+        read_only_fields = fields
+
+    def get_generated_by_name(self, obj):
+        return _op_user_name(obj.generated_by)
+
     def get_lines(self, obj):
-        return [{"product": x.product_id, "product_name": x.product.name, "uom": x.uom,
-                 "qty_per_unit": x.qty_per_unit, "required_qty": x.required_qty} for x in obj.lines.select_related("product")]
+        return [
+            {
+                "id": x.id,
+                "product": x.product_id,
+                "product_name": x.product.name,
+                "product_code": x.product.product_code,
+                "uom": x.uom,
+                "qty_per_unit": x.qty_per_unit,
+                "required_qty": x.required_qty,
+            }
+            for x in obj.lines.select_related("product").all()
+        ]
 
 
 class JobWorkBillSerializer(serializers.ModelSerializer):
+    worker_name = serializers.CharField(source="worker.name", read_only=True)
+    worker_code = serializers.CharField(source="worker.worker_code", read_only=True)
+    worker_phone = serializers.CharField(source="worker.phone", read_only=True)
+    worker_address = serializers.CharField(source="worker.address", read_only=True)
+    worker_city = serializers.CharField(source="worker.city", read_only=True)
+    worker_state = serializers.CharField(source="worker.state", read_only=True)
+    worker_gst = serializers.CharField(source="worker.gst_number", read_only=True)
+    worker_pan = serializers.CharField(source="worker.pan_number", read_only=True)
+    worker_bank_name = serializers.CharField(source="worker.bank_name", read_only=True)
+    worker_bank_account = serializers.CharField(source="worker.bank_account_number", read_only=True)
+    worker_bank_ifsc = serializers.CharField(source="worker.bank_ifsc", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    approved_by_name = serializers.SerializerMethodField()
+    paid_by_name = serializers.SerializerMethodField()
     lines = serializers.SerializerMethodField()
+
     class Meta:
         model = JobWorkBill
-        fields = "__all__"
+        fields = [
+            "id", "bill_number", "worker",
+            "worker_name", "worker_code", "worker_phone",
+            "worker_address", "worker_city", "worker_state",
+            "worker_gst", "worker_pan",
+            "worker_bank_name", "worker_bank_account", "worker_bank_ifsc",
+            "bill_date", "gross_amount", "deduction_amount",
+            "gst_percent", "gst_amount", "tds_percent", "tds_amount",
+            "payable_amount", "status", "status_display",
+            "approved_by_name", "approved_at",
+            "paid_by_name", "paid_at", "payment_mode", "payment_reference",
+            "cancel_reason", "remarks", "created_by_name", "created_at", "lines",
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        return _op_user_name(obj.created_by)
+
+    def get_approved_by_name(self, obj):
+        return _op_user_name(obj.approved_by)
+
+    def get_paid_by_name(self, obj):
+        return _op_user_name(obj.paid_by)
+
     def get_lines(self, obj):
-        return [{"receipt": x.receipt_id, "qty": x.qty, "rate": x.rate, "amount": x.amount,
-                 "deduction": x.deduction} for x in obj.lines.all()]
+        return [
+            {
+                "id": x.id,
+                "assignment": x.assignment_id,
+                "receipt": x.receipt_id,
+                "receipt_number": x.receipt.receipt_number,
+                "receipt_date": x.receipt.receipt_date,
+                "order_number": x.assignment.stage.job_order.order_number,
+                "stage_name": x.assignment.stage.category.name,
+                "job_type_name": x.assignment.job_type.name,
+                "output_product_name": x.receipt.output_product.name,
+                "uom_code": x.receipt.uom.code,
+                "qty": x.qty,
+                "rate": x.rate,
+                "amount": x.amount,
+                "deduction": x.deduction,
+                "net": x.amount - x.deduction,
+            }
+            for x in obj.lines.select_related(
+                "receipt__output_product",
+                "receipt__uom",
+                "assignment__job_type",
+                "assignment__stage__category",
+                "assignment__stage__job_order",
+            ).all()
+        ]
 
 
 class CompanyCheckedSerializer(serializers.ModelSerializer):
@@ -304,6 +605,9 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
     )
     completed_by_name = serializers.SerializerMethodField()
     skipped_by_name = serializers.SerializerMethodField()
+    assigned_total = serializers.SerializerMethodField()
+    received_total = serializers.SerializerMethodField()
+    has_job_sheet = serializers.SerializerMethodField()
 
     class Meta:
         model = JobWorkStage
@@ -311,6 +615,7 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
             "id", "category", "category_name", "category_code", "sequence",
             "status", "status_display",
             "planned_qty", "uom", "uom_code", "completed_qty",
+            "assigned_total", "received_total", "has_job_sheet",
             "due_date", "notes", "started_at",
             "completed_by_name", "completed_at", "completion_remarks",
             "skipped_by_name", "skipped_at",
@@ -323,6 +628,44 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
 
     def get_skipped_by_name(self, obj):
         return _user_name(obj.skipped_by)
+
+    def _active_assignments(self, obj):
+        return [a for a in obj.assignments.all() if a.status != "cancelled"]
+
+    def get_assigned_total(self, obj):
+        return sum((a.assigned_qty for a in self._active_assignments(obj)), 0)
+
+    def get_received_total(self, obj):
+        total = 0
+        for a in self._active_assignments(obj):
+            if hasattr(a, "_prefetched_objects_cache") and "receipts" in a._prefetched_objects_cache:
+                total += sum((r.good_qty for r in a.receipts.all()), 0)
+            else:
+                from django.db.models import Sum
+                total += a.receipts.aggregate(t=Sum("good_qty"))["t"] or 0
+        return total
+
+    def get_has_job_sheet(self, obj):
+        try:
+            return obj.job_sheet is not None
+        except JobWorkJobSheet.DoesNotExist:
+            return False
+
+
+class JobWorkStageDetailSerializer(JobWorkStageSerializer):
+    assignments = JobWorkAssignmentSerializer(many=True, read_only=True)
+    job_sheet = serializers.SerializerMethodField()
+
+    class Meta(JobWorkStageSerializer.Meta):
+        fields = JobWorkStageSerializer.Meta.fields + ["assignments", "job_sheet"]
+        read_only_fields = fields
+
+    def get_job_sheet(self, obj):
+        try:
+            sheet = obj.job_sheet
+        except JobWorkJobSheet.DoesNotExist:
+            return None
+        return JobWorkJobSheetSerializer(sheet, context=self.context).data
 
 
 class JobWorkLogSerializer(serializers.ModelSerializer):
@@ -397,11 +740,31 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
 
 
 class JobWorkOrderDetailSerializer(JobWorkOrderSerializer):
+    stages = JobWorkStageDetailSerializer(many=True, read_only=True)
     logs = JobWorkLogSerializer(many=True, read_only=True)
+    delivery_challans = serializers.SerializerMethodField()
 
     class Meta(JobWorkOrderSerializer.Meta):
-        fields = JobWorkOrderSerializer.Meta.fields + ["logs"]
+        fields = JobWorkOrderSerializer.Meta.fields + ["logs", "delivery_challans"]
         read_only_fields = fields
+
+    def get_delivery_challans(self, obj):
+        challans = obj.delivery_challans.filter(is_deleted=False).select_related(
+            "supplier", "warehouse", "job_work_assignment__worker"
+        ).order_by("-dc_date", "-id")
+        return [
+            {
+                "id": c.id,
+                "dc_number": c.dc_number,
+                "dc_date": c.dc_date,
+                "status": c.status,
+                "supplier_name": c.supplier.name,
+                "warehouse_name": c.warehouse.name,
+                "assignment": c.job_work_assignment_id,
+                "worker_name": c.job_work_assignment.worker.name if c.job_work_assignment_id else None,
+            }
+            for c in challans
+        ]
 
 
 # ── input serializers (what the screens send) ───────────────

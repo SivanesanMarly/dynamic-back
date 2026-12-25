@@ -569,3 +569,292 @@ class AdminRoleAndSetupTests(Base):
         self.post("/api/jobwork/setup/")
         self.assertEqual(JobWorkCategory.objects.count(), 4)
         self.assertEqual(JobWorkCategory.objects.get(code="WEAVING").name, "My Weaving")
+
+
+class OperationalOverhaulTests(Base):
+    """End-to-end tests for Phases 3-7 operational overhaul, RBAC, shortage math, billing, and analytics."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.bom.models import BOM, BOMItem
+        from apps.suppliers.models import Supplier
+
+        self.cat_weaving = JobWorkCategory.objects.get(code="WEAVING")
+        self.cat_cut = JobWorkCategory.objects.get(code="CUT_ASSEMBLY")
+        self.jtype = self.post(
+            "/api/jobwork/types/",
+            {
+                "category": self.cat_weaving.id,
+                "name": "Zipper Weaving",
+                "code": "ZW",
+                "uom": self.uom.id,
+                "default_rate": "2.50",
+            },
+        ).json()
+        self.worker = self.post(
+            "/api/jobwork/workers/",
+            {
+                "name": "Murugan Works",
+                "phone": "9876543210",
+                "categories": [self.cat_weaving.id, self.cat_cut.id],
+            },
+        ).json()
+        self.post(
+            "/api/jobwork/rates/",
+            {
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "rate": "3.00",
+                "effective_date": "2026-01-01",
+            },
+        )
+        self.raw_product = Product.objects.create(
+            company=self.company,
+            product_code="RAW-ROLL",
+            name="Raw Tape Roll",
+            category=self.product.category,
+            product_type="raw_material",
+            base_uom=self.roll_uom,
+        )
+        Stock.objects.create(
+            company=self.company,
+            product=self.raw_product,
+            warehouse=self.wh1,
+            uom=self.roll_uom,
+            quantity=D("50"),
+        )
+        self.post(
+            "/api/jobwork/roll-specs/",
+            {
+                "product": self.product.id,
+                "inches_per_roll": "1000",
+                "open_end_margin_inches": "1.00",
+                "close_end_margin_inches": "2.00",
+                "extra_percent": "5.00",
+            },
+        )
+        bom = BOM.objects.create(
+            company=self.company,
+            item=self.product,
+            bom_code="BOM-ZIP-1",
+            is_active=True,
+        )
+        BOMItem.objects.create(
+            bom=bom,
+            raw_material=self.raw_product,
+            uom="ROLL",
+            weight_grams=D("0.10"),
+        )
+        self.supplier = Supplier.objects.create(
+            company=self.company,
+            supplier_code="SUP-JW-1",
+            name="Murugan External Unit",
+            phone="9876543210",
+        )
+        self.order = self.create_order(job="100").json()
+        self.weaving_stage_id = self.stage(self.order, "WEAVING")["id"]
+
+    def test_operations_rbac_enforced_strictly(self):
+        # User with zero permissions is denied even on GET
+        u_none = self.user_with()
+        self.client.force_authenticate(u_none)
+        self.assertEqual(self.client.get("/api/jobwork/operations/assignments/", **self.H).status_code, 403)
+        self.assertEqual(self.client.get("/api/jobwork/dashboard/", **self.H).status_code, 403)
+
+        # Viewer can read operations & dashboard, but cannot POST
+        u_view = self.user_with("jobwork.view")
+        self.client.force_authenticate(u_view)
+        self.assertEqual(self.client.get("/api/jobwork/operations/assignments/", **self.H).status_code, 200)
+        self.assertEqual(self.client.get("/api/jobwork/dashboard/", **self.H).status_code, 200)
+        r = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": self.weaving_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "50",
+            },
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_auto_rate_assign_cancel_and_confirm_stage(self):
+        # Assign without rate -> auto-picks worker rate 3.00
+        a = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": self.weaving_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "40",
+            },
+        )
+        self.assertEqual(a.status_code, 201, a.json())
+        self.assertEqual(D(a.json()["rate"]), D("3.00"))
+
+        # Cancel open assignment -> stage returns to ready and can be confirmed
+        c = self.post(f"/api/jobwork/operations/assignments/{a.json()['id']}/cancel/", {"reason": "Reassign"})
+        self.assertEqual(c.status_code, 200, c.json())
+        self.assertEqual(c.json()["status"], "cancelled")
+        conf = self.post(f"/api/jobwork/stages/{self.weaving_stage_id}/confirm/")
+        self.assertEqual(conf.status_code, 200, conf.json())
+
+    def test_partial_receipts_no_duplicate_shortage_and_bill_lifecycle(self):
+        # 1. Assign 100 pcs
+        a = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": self.weaving_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "100",
+            },
+        ).json()
+
+        # 2. Issue 10 rolls with deduction rate 50/roll and transport metadata
+        iss = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": a["id"],
+                "warehouse": self.wh1.id,
+                "transport_name": "KPN Parcel",
+                "lr_number": "LR-901",
+                "vehicle_number": "TN-39-AB-1234",
+                "lines": [
+                    {
+                        "product": self.raw_product.id,
+                        "uom": self.roll_uom.id,
+                        "qty": "10",
+                        "rolls_issued": "10",
+                        "deduction_rate": "50",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(iss.status_code, 201, iss.json())
+        self.assertEqual(iss.json()["transport_name"], "KPN Parcel")
+        self.assertEqual(Stock.objects.get(warehouse=self.wh1, product=self.raw_product).quantity, D("40"))
+
+        # 3. Partial receipt #1: 50 good pcs using 4 rolls -> NO shortage should be charged mid-assignment
+        r1 = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": a["id"],
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "50",
+                "waste_qty": "2",
+                "rolls_used": "4",
+            },
+        )
+        self.assertEqual(r1.status_code, 201, r1.json())
+        shortages_mid = self.client.get("/api/jobwork/operations/shortages/", **self.H).json()
+        self.assertEqual(len(shortages_mid), 0)
+
+        # 4. Final receipt #2: 50 good pcs using 4 rolls -> cumulative 8 used vs 10 issued = 2 rolls short (₹100)
+        r2 = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": a["id"],
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "50",
+                "rolls_used": "4",
+            },
+        )
+        self.assertEqual(r2.status_code, 201, r2.json())
+        shortages_end = self.client.get("/api/jobwork/operations/shortages/", **self.H).json()
+        self.assertEqual(len(shortages_end), 1)
+        self.assertEqual(D(shortages_end[0]["shortage_qty"]), D("2"))
+        self.assertEqual(D(shortages_end[0]["deduction_amount"]), D("100"))
+
+        # 5. Create Bill with 5% GST and 2% TDS -> gross 300, ded 100, net 200, gst 10, tds 4, payable 206
+        b = self.post(
+            "/api/jobwork/operations/bills/",
+            {
+                "worker": self.worker["id"],
+                "receipt_ids": [r1.json()["id"], r2.json()["id"]],
+                "gst_percent": "5",
+                "tds_percent": "2",
+            },
+        )
+        self.assertEqual(b.status_code, 201, b.json())
+        bd = b.json()
+        self.assertEqual(D(bd["gross_amount"]), D("300"))
+        self.assertEqual(D(bd["deduction_amount"]), D("100"))
+        self.assertEqual(D(bd["gst_amount"]), D("10"))
+        self.assertEqual(D(bd["tds_amount"]), D("4"))
+        self.assertEqual(D(bd["payable_amount"]), D("206"))
+
+        # 6. Waive shortage while bill is draft -> bill auto-recalculates (ded=0, net=300, gst=15, tds=6, payable=309)
+        w = self.post(f"/api/jobwork/operations/shortages/{shortages_end[0]['id']}/waive/", {"reason": "Process loss"})
+        self.assertEqual(w.status_code, 200, w.json())
+        bd2 = self.client.get(f"/api/jobwork/operations/bills/{bd['id']}/", **self.H).json()
+        self.assertEqual(D(bd2["deduction_amount"]), D("0"))
+        self.assertEqual(D(bd2["payable_amount"]), D("309"))
+
+        # 7. Cancel draft bill -> receipts become re-billable; then create, approve & pay
+        cb = self.post(f"/api/jobwork/operations/bills/{bd['id']}/cancel/", {"reason": "Rate revision"})
+        self.assertEqual(cb.status_code, 200)
+        b2 = self.post(
+            "/api/jobwork/operations/bills/",
+            {"worker": self.worker["id"], "receipt_ids": [r1.json()["id"], r2.json()["id"]]},
+        ).json()
+        ap = self.post(f"/api/jobwork/operations/bills/{b2['id']}/approve/")
+        self.assertEqual(ap.status_code, 200)
+        self.assertEqual(ap.json()["status"], "approved")
+        pd = self.post(
+            f"/api/jobwork/operations/bills/{b2['id']}/pay/",
+            {"payment_mode": "NEFT", "payment_reference": "UTR-9988"},
+        )
+        self.assertEqual(pd.status_code, 200)
+        self.assertEqual(pd.json()["status"], "paid")
+        self.assertEqual(pd.json()["payment_reference"], "UTR-9988")
+
+    def test_cutting_job_sheet_with_zip_margins_and_dashboard_and_delivery_link(self):
+        # Open-end margin (+1") on 100 pcs * (8 + 1) = 900 in / 1000 in/roll = 0.9 rolls, +5% extra = 0.945
+        sh = self.post(
+            "/api/jobwork/operations/sheets/",
+            {"stage": self.weaving_stage_id, "cut_length_inches": "8", "zip_end_type": "open_end"},
+        )
+        self.assertEqual(sh.status_code, 200, sh.json())
+        self.assertEqual(D(sh.json()["margin_inches"]), D("1.00"))
+        self.assertEqual(D(sh.json()["total_inches"]), D("900.00"))
+        self.assertEqual(D(sh.json()["rolls_with_extra"]), D("0.945"))
+
+        # Fetch single sheet by stage id for print view
+        sh_detail = self.client.get(f"/api/jobwork/operations/sheets/{self.weaving_stage_id}/", **self.H)
+        self.assertEqual(sh_detail.status_code, 200)
+        self.assertEqual(len(sh_detail.json()["lines"]), 1)
+
+        # Link legacy Delivery JobWorkChallan to JobWorkOrder
+        dc = self.post(
+            "/api/delivery/job-work-dc/",
+            {
+                "dc_date": "2026-12-24",
+                "warehouse": self.wh1.id,
+                "supplier": self.supplier.id,
+                "job_work_order": self.order["id"],
+                "items": [{"product": self.raw_product.id, "uom": self.roll_uom.id, "quantity_sent": "5", "remarks": ""}],
+            },
+        )
+        self.assertEqual(dc.status_code, 201, dc.json())
+        dc_list = self.client.get(
+            f"/api/delivery/job-work-dc/?job_work_order={self.order['id']}", **self.H
+        ).json()
+        rows = dc_list["results"] if isinstance(dc_list, dict) else dc_list
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["job_work_order_number"], self.order["order_number"])
+
+        # Order detail includes delivery_challans and stage job_sheet
+        detail = self.client.get(f"/api/jobwork/orders/{self.order['id']}/", **self.H).json()
+        self.assertEqual(len(detail["delivery_challans"]), 1)
+        self.assertIsNotNone(self.stage(detail, "WEAVING")["job_sheet"])
+
+        # Dashboard returns KPIs, stage pipeline, and linked_delivery_challans == 1
+        dash = self.client.get("/api/jobwork/dashboard/", **self.H).json()
+        self.assertEqual(dash["orders"]["total"], 1)
+        self.assertEqual(dash["operations"]["linked_delivery_challans"], 1)
+        self.assertEqual(len(dash["stage_pipeline"]), 4)
+

@@ -475,20 +475,38 @@ class JobWorkLog(models.Model):
         return f"{self.job_order} - {self.action}"
 
 
-# Phase 3-6 operational records. These do not change the legacy delivery challan.
+# Phase 3-7 operational records. Optional delivery_challan FK links with legacy delivery challans.
 class JobWorkAssignment(models.Model):
+    STATUS_OPEN = "open"
+    STATUS_PARTIAL = "partial"
+    STATUS_RECEIVED = "received"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_OPEN, "Open"),
+        (STATUS_PARTIAL, "Partially Received"),
+        (STATUS_RECEIVED, "Received"),
+        (STATUS_CANCELLED, "Cancelled"),
+    )
+
     stage = models.ForeignKey(JobWorkStage, on_delete=models.CASCADE, related_name="assignments")
     worker = models.ForeignKey(JobWorker, on_delete=models.PROTECT, related_name="assignments")
     job_type = models.ForeignKey(JobWorkType, on_delete=models.PROTECT, related_name="assignments")
     assigned_qty = models.DecimalField(max_digits=15, decimal_places=4)
     rate = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
-    status = models.CharField(max_length=12, default="open")
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_OPEN, db_index=True)
     due_date = models.DateField(null=True, blank=True)
     notes = models.CharField(max_length=255, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
     class Meta:
         db_table = "jobwork_assignments"
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"Assignment #{self.pk} · {self.worker.name}"
 
 
 class JobWorkIssue(CompanyAwareModel, BaseModel):
@@ -496,16 +514,40 @@ class JobWorkIssue(CompanyAwareModel, BaseModel):
     assignment = models.ForeignKey(JobWorkAssignment, on_delete=models.PROTECT, related_name="issues")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="jobwork_issues")
     issue_date = models.DateField(default=timezone.localdate)
+    expected_return_date = models.DateField(null=True, blank=True)
     status = models.CharField(max_length=12, default="issued")
+    transport_name = models.CharField(max_length=120, blank=True)
+    lr_number = models.CharField(max_length=60, blank=True)
+    vehicle_number = models.CharField(max_length=40, blank=True)
+    driver_name = models.CharField(max_length=120, blank=True)
+    delivery_challan = models.ForeignKey(
+        "delivery.JobWorkChallan",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="jobwork_issues",
+    )
     remarks = models.TextField(blank=True)
-    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="posted_jobwork_issues")
+    posted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="posted_jobwork_issues",
+    )
     posted_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         db_table = "jobwork_issues"
+        ordering = ["-issue_date", "-id"]
+
     def save(self, *args, **kwargs):
         if not self.issue_number and self.company_id:
             self.issue_number = _next_code(JobWorkIssue, self.company, "JWI", field="issue_number")
         super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.issue_number or f"JWI#{self.pk}"
 
 
 class JobWorkIssueLine(models.Model):
@@ -516,6 +558,7 @@ class JobWorkIssueLine(models.Model):
     rolls_issued = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     pullers_issued = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     deduction_rate = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+
     class Meta:
         db_table = "jobwork_issue_lines"
 
@@ -533,31 +576,68 @@ class JobWorkStageReceipt(CompanyAwareModel, BaseModel):
     rolls_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     pullers_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     remarks = models.TextField(blank=True)
-    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="received_jobwork_receipts")
+    received_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="received_jobwork_receipts",
+    )
+
     class Meta:
         db_table = "jobwork_receipts"
+        ordering = ["-receipt_date", "-id"]
+
     def save(self, *args, **kwargs):
         if not self.receipt_number and self.company_id:
             self.receipt_number = _next_code(JobWorkStageReceipt, self.company, "JWR", field="receipt_number")
         super().save(*args, **kwargs)
 
+    def __str__(self):
+        return self.receipt_number or f"JWR#{self.pk}"
+
 
 class JobWorkShortage(models.Model):
     assignment = models.ForeignKey(JobWorkAssignment, on_delete=models.CASCADE, related_name="shortages")
-    receipt = models.ForeignKey(JobWorkStageReceipt, null=True, blank=True, on_delete=models.SET_NULL, related_name="shortages")
+    receipt = models.ForeignKey(
+        JobWorkStageReceipt, null=True, blank=True, on_delete=models.SET_NULL, related_name="shortages"
+    )
     material_name = models.CharField(max_length=150)
     issued_qty = models.DecimalField(max_digits=15, decimal_places=4)
     used_qty = models.DecimalField(max_digits=15, decimal_places=4)
     shortage_qty = models.DecimalField(max_digits=15, decimal_places=4)
     deduction_rate = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     deduction_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    is_waived = models.BooleanField(default=False)
+    waive_reason = models.CharField(max_length=255, blank=True)
+    waived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="waived_jobwork_shortages",
+    )
+    waived_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         db_table = "jobwork_shortages"
+        ordering = ["-id"]
 
 
 class JobWorkJobSheet(models.Model):
+    ZIP_END_NONE = "none"
+    ZIP_END_OPEN = "open_end"
+    ZIP_END_CLOSE = "close_end"
+    ZIP_END_CHOICES = (
+        (ZIP_END_NONE, "Standard (No Margin)"),
+        (ZIP_END_OPEN, "Open-End Zip Margin"),
+        (ZIP_END_CLOSE, "Close-End Zip Margin"),
+    )
+
     stage = models.OneToOneField(JobWorkStage, on_delete=models.CASCADE, related_name="job_sheet")
     bom = models.ForeignKey("bom.BOM", null=True, blank=True, on_delete=models.SET_NULL)
+    zip_end_type = models.CharField(max_length=15, choices=ZIP_END_CHOICES, default=ZIP_END_NONE)
+    margin_inches = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0"))
     cut_length_inches = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
     total_inches = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal("0"))
     inches_per_roll = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
@@ -566,8 +646,10 @@ class JobWorkJobSheet(models.Model):
     rolls_with_extra = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     generated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     generated_at = models.DateTimeField(auto_now_add=True)
+
     class Meta:
         db_table = "jobwork_job_sheets"
+        ordering = ["-generated_at", "-id"]
 
 
 class JobWorkJobSheetLine(models.Model):
@@ -576,25 +658,73 @@ class JobWorkJobSheetLine(models.Model):
     uom = models.CharField(max_length=10)
     qty_per_unit = models.DecimalField(max_digits=15, decimal_places=4)
     required_qty = models.DecimalField(max_digits=15, decimal_places=4)
+
     class Meta:
         db_table = "jobwork_job_sheet_lines"
 
 
 class JobWorkBill(CompanyAwareModel, BaseModel):
+    STATUS_DRAFT = "draft"
+    STATUS_APPROVED = "approved"
+    STATUS_PAID = "paid"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_APPROVED, "Approved"),
+        (STATUS_PAID, "Paid"),
+        (STATUS_CANCELLED, "Cancelled"),
+    )
+
     bill_number = models.CharField(max_length=40, blank=True)
     worker = models.ForeignKey(JobWorker, on_delete=models.PROTECT, related_name="bills")
     bill_date = models.DateField(default=timezone.localdate)
     gross_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     deduction_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    gst_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    tds_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    tds_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     payable_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
-    status = models.CharField(max_length=12, default="draft")
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="approved_jobwork_bills",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="paid_jobwork_bills",
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+    payment_mode = models.CharField(max_length=40, blank=True)
+    payment_reference = models.CharField(max_length=120, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True)
+    financial_year = models.ForeignKey(
+        "accounting.FinancialYear",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="jobwork_bills",
+    )
     remarks = models.TextField(blank=True)
+
     class Meta:
         db_table = "jobwork_bills"
+        ordering = ["-bill_date", "-id"]
+
     def save(self, *args, **kwargs):
         if not self.bill_number and self.company_id:
             self.bill_number = _next_code(JobWorkBill, self.company, "JWB", field="bill_number")
         super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.bill_number or f"JWB#{self.pk}"
 
 
 class JobWorkBillLine(models.Model):
@@ -605,14 +735,11 @@ class JobWorkBillLine(models.Model):
     rate = models.DecimalField(max_digits=15, decimal_places=4)
     amount = models.DecimalField(max_digits=15, decimal_places=4)
     deduction = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
-    class Meta:
-        db_table = "jobwork_bill_lines"
-        constraints = [models.UniqueConstraint(fields=["receipt"], name="uniq_jw_bill_receipt")]
 
     class Meta:
         db_table = "jobwork_bill_lines"
         ordering = ["id"]
-        constraints = [models.UniqueConstraint(fields=["receipt"], name="uniq_jw_bill_receipt")]
 
     def __str__(self):
         return f"Bill line {self.pk}"
+

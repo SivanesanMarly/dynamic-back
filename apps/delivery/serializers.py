@@ -326,11 +326,13 @@ class JobWorkItemSerializer(serializers.ModelSerializer):
 
 
 class JobWorkChallanSerializer(serializers.ModelSerializer):
-    items          = JobWorkItemSerializer(many=True, read_only=True)
-    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True)
-    department_name= serializers.CharField(source="department.name", read_only=True)
-    supplier_name  = serializers.CharField(source="supplier.name", read_only=True)
-    sent_by_name   = serializers.CharField(source="sent_by.get_full_name", read_only=True)
+    items                 = JobWorkItemSerializer(many=True, read_only=True)
+    warehouse_name        = serializers.CharField(source="warehouse.name", read_only=True)
+    department_name       = serializers.CharField(source="department.name", read_only=True)
+    supplier_name         = serializers.CharField(source="supplier.name", read_only=True)
+    sent_by_name          = serializers.CharField(source="sent_by.get_full_name", read_only=True)
+    job_work_order_number = serializers.CharField(source="job_work_order.order_number", read_only=True, default=None)
+    job_work_worker_name  = serializers.CharField(source="job_work_assignment.worker.name", read_only=True, default=None)
 
     class Meta:
         model  = JobWorkChallan
@@ -339,6 +341,8 @@ class JobWorkChallanSerializer(serializers.ModelSerializer):
             "warehouse", "warehouse_name",
             "department", "department_name",
             "supplier", "supplier_name",
+            "job_work_order", "job_work_order_number",
+            "job_work_assignment", "job_work_worker_name",
             "status",
             "transport_name", "lr_number", "driver_name", "mbl_number",
             "remarks",
@@ -356,9 +360,24 @@ class JobWorkChallanWriteSerializer(serializers.ModelSerializer):
         model  = JobWorkChallan
         fields = [
             "dc_date", "warehouse", "department", "supplier",
+            "job_work_order", "job_work_assignment",
             "transport_name", "lr_number", "driver_name", "mbl_number",
             "remarks", "items",
         ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        request = self.context.get("request")
+        company = getattr(request, "company", None)
+        jwo = attrs.get("job_work_order")
+        jwa = attrs.get("job_work_assignment")
+        if company and jwo and jwo.company_id != company.id:
+            raise serializers.ValidationError({"job_work_order": "Selected job work order belongs to another company."})
+        if company and jwa and jwa.stage.job_order.company_id != company.id:
+            raise serializers.ValidationError({"job_work_assignment": "Selected assignment belongs to another company."})
+        if jwa and not jwo:
+            attrs["job_work_order"] = jwa.stage.job_order
+        return attrs
 
     def validate_items(self, value):
         if not value:
