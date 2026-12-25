@@ -15,7 +15,7 @@ Idempotent: safe to run on a fresh or existing DB. Creates:
 Usage:
     python manage.py seed_zipper_demo_data
 """
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.management import call_command
@@ -23,6 +23,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from apps.accounting.models import FinancialYear
 from apps.bom.models import BOM, BOMItem
 from apps.companies.models import Company
 from apps.customers.models import Customer
@@ -92,6 +93,34 @@ class Command(BaseCommand):
         # Ensure jobwork permissions, 4 categories, and ERP roles exist
         call_command("seed_jobwork_masters", verbosity=0)
         call_command("seed_erp_access", verbosity=0)
+
+        # Ensure an active Indian Financial Year exists so FinancialYearGate never blocks login
+        fy_start_year = today.year if today.month >= 4 else today.year - 1
+        fy_curr_name = f"FY {fy_start_year}-{str(fy_start_year + 1)[-2:]}"
+        fy_prev_name = f"FY {fy_start_year - 1}-{str(fy_start_year)[-2:]}"
+        FinancialYear.objects.get_or_create(
+            company=company,
+            name=fy_prev_name,
+            defaults={
+                "start_date": date(fy_start_year - 1, 4, 1),
+                "end_date": date(fy_start_year, 3, 31),
+                "is_current": False,
+                "is_closed": False,
+            },
+        )
+        fy_curr, _ = FinancialYear.objects.get_or_create(
+            company=company,
+            name=fy_curr_name,
+            defaults={
+                "start_date": date(fy_start_year, 4, 1),
+                "end_date": date(fy_start_year + 1, 3, 31),
+                "is_current": True,
+                "is_closed": False,
+            },
+        )
+        if not FinancialYear.objects.filter(company=company, is_current=True).exists():
+            fy_curr.is_current = True
+            fy_curr.save(update_fields=["is_current"])
 
         admin_role = Role.objects.filter(company=company, name__iexact="admin").first()
         if admin_role:
