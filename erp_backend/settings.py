@@ -132,25 +132,35 @@ MIDDLEWARE = [
 # DATABASE
 # ---------------------------------------------------------------------------
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.mysql",
-        "NAME": config("DB_NAME"),
-        "USER": config("DB_USER"),
-        "PASSWORD": config("DB_PASSWORD"),
-        "HOST": config("DB_HOST", default="localhost"),
-        "PORT": config("DB_PORT", default="3306"),
-        "OPTIONS": {
-            # utf8mb4 supports full Unicode including emoji.
-            "charset": "utf8mb4",
-            # Abort instead of silently truncating on connect timeout.
-            "connect_timeout": 10,
-        },
-        # Keep DB connections alive for 60 s between requests (reduces TCP overhead).
-        # Set to 0 if using a connection pooler like PgBouncer/ProxySQL.
-        "CONN_MAX_AGE": config("DB_CONN_MAX_AGE", default=60, cast=int),
+DB_ENGINE = config("DB_ENGINE", default="mysql").lower()
+
+if DB_ENGINE == "sqlite":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": config("DB_NAME", default=str(BASE_DIR / "db.sqlite3")),
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.mysql",
+            "NAME": config("DB_NAME"),
+            "USER": config("DB_USER"),
+            "PASSWORD": config("DB_PASSWORD"),
+            "HOST": config("DB_HOST", default="localhost"),
+            "PORT": config("DB_PORT", default="3306"),
+            "OPTIONS": {
+                # utf8mb4 supports full Unicode including emoji.
+                "charset": "utf8mb4",
+                # Abort instead of silently truncating on connect timeout.
+                "connect_timeout": 10,
+            },
+            # Keep DB connections alive for 60 s between requests (reduces TCP overhead).
+            # Set to 0 if using a connection pooler like PgBouncer/ProxySQL.
+            "CONN_MAX_AGE": config("DB_CONN_MAX_AGE", default=60, cast=int),
+        }
+    }
 
 
 # ---------------------------------------------------------------------------
