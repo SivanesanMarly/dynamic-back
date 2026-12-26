@@ -51,13 +51,24 @@ class LoginSerializer(serializers.Serializer):
 
     def get_user_data(self, user):
         companies_data = []
+        all_perm_codes = (
+            list(Permission.objects.filter(is_active=True).values_list("code", flat=True))
+            if user.is_superuser
+            else None
+        )
         for company in user.companies.all():
-            roles = user.roles.filter(company=company)
-            permissions = set(user.get_all_permissions(company=company))
+            roles = [r.name for r in user.roles.filter(company=company)]
+            if user.is_superuser and "admin" not in [r.lower() for r in roles]:
+                roles.append("admin")
+            permissions = (
+                set(all_perm_codes)
+                if user.is_superuser
+                else set(user.get_all_permissions(company=company))
+            )
             companies_data.append({
                 "id": company.id,
                 "name": company.name,
-                "roles": [r.name for r in roles],
+                "roles": roles,
                 "permissions": list(permissions)
             })
 
@@ -133,8 +144,9 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_role(self, obj):
         """Return all role names for the user globally (across all companies)"""
-        """Return all role names for the user globally (across all companies)"""
         roles = [role.name for role in obj.roles.all()]
+        if obj.is_superuser and 'admin' not in [r.lower() for r in roles]:
+            roles.append('admin')
         if roles:
             roles.append('authenticated')
         return roles
@@ -143,6 +155,8 @@ class UserSerializer(serializers.ModelSerializer):
         """Return all role names for the user globally (across all companies)"""
         roles = [role.name for role in obj.roles.all()]
         if obj.is_superuser:
+            if 'admin' not in [r.lower() for r in roles]:
+                roles.append('admin')
             roles.append('superuser')
         if roles:
             roles.append('authenticated')
@@ -163,6 +177,10 @@ class UserSerializer(serializers.ModelSerializer):
         return data
 
     def get_permissions(self, obj):
+        if obj.is_superuser:
+            all_codes = Permission.objects.filter(is_active=True).values_list("code", flat=True)
+            return {code: True for code in all_codes}
+
         request = self.context.get("request")
         company = getattr(request, "company", None)
 

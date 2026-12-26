@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     ItemRollSpecViewSet,
     JobWorkCategoryViewSet,
+    JobWorkCompanyMembersView,
     JobWorkDashboardView,
     JobWorkerRateViewSet,
     JobWorkerViewSet,
@@ -31,6 +32,7 @@ router.register(r"stages", JobWorkStageViewSet, basename="jobwork-stage")
 urlpatterns = [
     path("status/", JobWorkStatusView.as_view(), name="jobwork-status"),
     path("setup/", JobWorkSetupView.as_view(), name="jobwork-setup"),
+    path("members/", JobWorkCompanyMembersView.as_view(), name="jobwork-members"),
     path("dashboard/", JobWorkDashboardView.as_view(), name="jobwork-dashboard"),
     path("operations/<str:resource>/", JobWorkOperationsView.as_view(), name="jobwork-operations"),
     path(

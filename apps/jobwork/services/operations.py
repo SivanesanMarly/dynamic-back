@@ -71,7 +71,7 @@ def _effective_rate(company, worker, job_type):
 
 
 @transaction.atomic
-def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes=""):
+def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes="", assigned_date=None):
     stage = (
         JobWorkStage.objects.select_for_update()
         .select_related("job_order", "category")
@@ -102,12 +102,14 @@ def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes=""):
             {"assigned_qty": f"Assignments cannot exceed planned quantity ({remaining} remaining)."}
         )
 
+    eff_assigned_date = assigned_date or timezone.localdate()
     row = JobWorkAssignment.objects.create(
         stage=stage,
         worker=worker,
         job_type=job_type,
         assigned_qty=qty,
         rate=rate,
+        assigned_date=eff_assigned_date,
         due_date=due_date or stage.due_date,
         notes=(notes or "")[:255],
     )
@@ -115,12 +117,14 @@ def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes=""):
         stage.status = "in_progress"
         if not stage.started_at:
             stage.started_at = timezone.now()
-        stage.save(update_fields=["status", "started_at", "updated_at"])
+        if not stage.start_date:
+            stage.start_date = eff_assigned_date
+        stage.save(update_fields=["status", "started_at", "start_date", "updated_at"])
         refresh_states(stage.job_order)
     log(
         stage.job_order,
         "worker_assigned",
-        f"{qty} assigned to {worker.name} ({job_type.name} @ ₹{rate}).",
+        f"{qty} assigned to {worker.name} ({job_type.name} @ ₹{rate}) on {eff_assigned_date}.",
         user,
         stage,
     )
@@ -335,6 +339,7 @@ def _reconcile_assignment_shortages(assignment, latest_receipt):
             if line.deduction_rate > entry["rate"]:
                 entry["rate"] = line.deduction_rate
 
+    s_date = latest_receipt.receipt_date or timezone.localdate()
     rem_rolls_used = cum_rolls_used
     for name, info in roll_materials.items():
         used_for_item = min(info["issued"], rem_rolls_used)
@@ -344,6 +349,7 @@ def _reconcile_assignment_shortages(assignment, latest_receipt):
             JobWorkShortage.objects.create(
                 assignment=assignment,
                 receipt=latest_receipt,
+                shortage_date=s_date,
                 material_name=f"{name} (Rolls)",
                 issued_qty=info["issued"],
                 used_qty=used_for_item,
@@ -361,6 +367,7 @@ def _reconcile_assignment_shortages(assignment, latest_receipt):
             JobWorkShortage.objects.create(
                 assignment=assignment,
                 receipt=latest_receipt,
+                shortage_date=s_date,
                 material_name=f"{name} (Pullers)",
                 issued_qty=info["issued"],
                 used_qty=used_for_item,
@@ -526,7 +533,7 @@ def waive_shortage(company, shortage_id, user, reason=""):
 
 
 @transaction.atomic
-def generate_job_sheet(stage, cut_length_inches, user, zip_end_type="none"):
+def generate_job_sheet(stage, cut_length_inches, user, zip_end_type="none", sheet_date=None):
     cut_length_inches = _decimal(cut_length_inches, "cut_length_inches", positive=True)
     if zip_end_type not in dict(JobWorkJobSheet.ZIP_END_CHOICES):
         raise ValidationError({"zip_end_type": "Choose none, open_end, or close_end."})
@@ -559,6 +566,7 @@ def generate_job_sheet(stage, cut_length_inches, user, zip_end_type="none"):
         stage=stage,
         defaults={
             "bom": bom,
+            "sheet_date": sheet_date or timezone.localdate(),
             "zip_end_type": zip_end_type,
             "margin_inches": margin,
             "cut_length_inches": cut_length_inches,
@@ -743,11 +751,38 @@ def cancel_bill(company, bill_id, user, reason=""):
     return bill
 
 
-def get_dashboard_analytics(company):
-    """Comprehensive Job Work Control Tower KPIs, stage pipeline, and worker scorecard."""
+def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
+    """Comprehensive Job Work Control Tower KPIs, stage pipeline, daily trend charts, and worker/member scorecards."""
+    from datetime import date, timedelta
+    from ..permissions import is_company_admin
+
     today = timezone.localdate()
 
+    def _parse_d(val):
+        if not val:
+            return None
+        if isinstance(val, date):
+            return val
+        try:
+            return date.fromisoformat(str(val))
+        except ValueError:
+            return None
+
+    d_from = _parse_d(date_from)
+    d_to = _parse_d(date_to)
+
     orders_qs = JobWorkOrder.objects.filter(company=company)
+    is_admin = True if user is None else is_company_admin(user, company)
+    allowed_order_ids = None
+    if not is_admin:
+        orders_qs = orders_qs.filter(assigned_members=user)
+        allowed_order_ids = list(orders_qs.values_list("id", flat=True))
+
+    if d_from:
+        orders_qs = orders_qs.filter(order_date__gte=d_from)
+    if d_to:
+        orders_qs = orders_qs.filter(order_date__lte=d_to)
+
     order_counts = {
         row["status"]: row["c"] for row in orders_qs.values("status").annotate(c=Count("id"))
     }
@@ -759,6 +794,13 @@ def get_dashboard_analytics(company):
     assignments_qs = JobWorkAssignment.objects.filter(
         stage__job_order__company=company
     ).exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+    if allowed_order_ids is not None:
+        assignments_qs = assignments_qs.filter(stage__job_order_id__in=allowed_order_ids)
+    if d_from:
+        assignments_qs = assignments_qs.filter(assigned_date__gte=d_from)
+    if d_to:
+        assignments_qs = assignments_qs.filter(assigned_date__lte=d_to)
+
     active_assignments_qs = assignments_qs.filter(
         status__in=[JobWorkAssignment.STATUS_OPEN, JobWorkAssignment.STATUS_PARTIAL]
     )
@@ -769,7 +811,35 @@ def get_dashboard_analytics(company):
     overdue_assignments_count = overdue_assignments_qs.count()
 
     total_assigned = assignments_qs.aggregate(t=Sum("assigned_qty"))["t"] or ZERO
+
+    issues_qs = JobWorkIssue.objects.filter(company=company)
     receipts_qs = JobWorkStageReceipt.objects.filter(company=company)
+    shortages_qs = JobWorkShortage.objects.filter(
+        assignment__stage__job_order__company=company, is_waived=False
+    )
+    bills_qs = JobWorkBill.objects.filter(company=company).exclude(status=JobWorkBill.STATUS_CANCELLED)
+    dc_qs = JobWorkChallan.objects.filter(company=company, job_work_order__isnull=False)
+
+    if allowed_order_ids is not None:
+        issues_qs = issues_qs.filter(assignment__stage__job_order_id__in=allowed_order_ids)
+        receipts_qs = receipts_qs.filter(assignment__stage__job_order_id__in=allowed_order_ids)
+        shortages_qs = shortages_qs.filter(assignment__stage__job_order_id__in=allowed_order_ids)
+        bills_qs = bills_qs.filter(lines__assignment__stage__job_order_id__in=allowed_order_ids).distinct()
+        dc_qs = dc_qs.filter(job_work_order_id__in=allowed_order_ids)
+
+    if d_from:
+        issues_qs = issues_qs.filter(issue_date__gte=d_from)
+        receipts_qs = receipts_qs.filter(receipt_date__gte=d_from)
+        shortages_qs = shortages_qs.filter(shortage_date__gte=d_from)
+        bills_qs = bills_qs.filter(bill_date__gte=d_from)
+        dc_qs = dc_qs.filter(dc_date__gte=d_from)
+    if d_to:
+        issues_qs = issues_qs.filter(issue_date__lte=d_to)
+        receipts_qs = receipts_qs.filter(receipt_date__lte=d_to)
+        shortages_qs = shortages_qs.filter(shortage_date__lte=d_to)
+        bills_qs = bills_qs.filter(bill_date__lte=d_to)
+        dc_qs = dc_qs.filter(dc_date__lte=d_to)
+
     receipt_agg = receipts_qs.aggregate(
         good=Sum("good_qty"),
         waste=Sum("waste_qty"),
@@ -791,7 +861,6 @@ def get_dashboard_analytics(company):
         ]
     ).count()
 
-    bills_qs = JobWorkBill.objects.filter(company=company).exclude(status=JobWorkBill.STATUS_CANCELLED)
     draft_bills_payable = (
         bills_qs.filter(status=JobWorkBill.STATUS_DRAFT).aggregate(t=Sum("payable_amount"))["t"] or ZERO
     )
@@ -801,17 +870,8 @@ def get_dashboard_analytics(company):
     paid_bills_total = (
         bills_qs.filter(status=JobWorkBill.STATUS_PAID).aggregate(t=Sum("payable_amount"))["t"] or ZERO
     )
-
-    total_shortage_deduction = (
-        JobWorkShortage.objects.filter(
-            assignment__stage__job_order__company=company, is_waived=False
-        ).aggregate(t=Sum("deduction_amount"))["t"]
-        or ZERO
-    )
-
-    linked_delivery_challans = JobWorkChallan.objects.filter(
-        company=company, job_work_order__isnull=False
-    ).count()
+    total_shortage_deduction = shortages_qs.aggregate(t=Sum("deduction_amount"))["t"] or ZERO
+    linked_delivery_challans = dc_qs.count()
 
     # Stage pipeline breakdown by category
     categories = JobWorkCategory.objects.filter(company=company, is_active=True).order_by("sequence")
@@ -821,6 +881,12 @@ def get_dashboard_analytics(company):
             job_order__company=company,
             category=cat,
         ).exclude(job_order__status=JobWorkOrder.STATUS_CANCELLED)
+        if allowed_order_ids is not None:
+            st_qs = st_qs.filter(job_order_id__in=allowed_order_ids)
+        if d_from:
+            st_qs = st_qs.filter(job_order__order_date__gte=d_from)
+        if d_to:
+            st_qs = st_qs.filter(job_order__order_date__lte=d_to)
         stage_pipeline.append(
             {
                 "category_id": cat.id,
@@ -862,17 +928,8 @@ def get_dashboard_analytics(company):
         rej = w_rec["rejected"] or ZERO
         tot = g + w + rej
         y_pct = round(float((g / tot) * 100), 2) if tot > ZERO else 100.0
-        billed = (
-            bills_qs.filter(worker_id=wid).aggregate(t=Sum("payable_amount"))["t"] or ZERO
-        )
-        shortage_amt = (
-            JobWorkShortage.objects.filter(
-                assignment__stage__job_order__company=company,
-                assignment__worker_id=wid,
-                is_waived=False,
-            ).aggregate(t=Sum("deduction_amount"))["t"]
-            or ZERO
-        )
+        billed = bills_qs.filter(worker_id=wid).aggregate(t=Sum("payable_amount"))["t"] or ZERO
+        shortage_amt = shortages_qs.filter(assignment__worker_id=wid).aggregate(t=Sum("deduction_amount"))["t"] or ZERO
         worker_rows.append(
             {
                 "worker_id": wid,
@@ -900,6 +957,7 @@ def get_dashboard_analytics(company):
             "worker_name": a.worker.name,
             "job_type_name": a.job_type.name,
             "assigned_qty": a.assigned_qty,
+            "assigned_date": a.assigned_date,
             "due_date": a.due_date,
             "days_overdue": (today - a.due_date).days if a.due_date else 0,
             "status": a.status,
@@ -907,7 +965,110 @@ def get_dashboard_analytics(company):
         for a in overdue_assignments_qs.order_by("due_date")[:10]
     ]
 
+    # Date-wise trend (up to 14 daily buckets ending at d_to or today)
+    end_day = d_to or today
+    start_day = d_from or (end_day - timedelta(days=13))
+    if (end_day - start_day).days > 30:
+        start_day = end_day - timedelta(days=30)
+    if start_day > end_day:
+        start_day = end_day
+
+    order_by_day = {
+        r["order_date"]: r["c"]
+        for r in orders_qs.filter(order_date__range=(start_day, end_day))
+        .values("order_date")
+        .annotate(c=Count("id"))
+    }
+    receipt_by_day = {
+        r["receipt_date"]: (r["c"], r["good"] or ZERO)
+        for r in receipts_qs.filter(receipt_date__range=(start_day, end_day))
+        .values("receipt_date")
+        .annotate(c=Count("id"), good=Sum("good_qty"))
+    }
+    issue_by_day = {
+        r["issue_date"]: r["c"]
+        for r in issues_qs.filter(issue_date__range=(start_day, end_day))
+        .values("issue_date")
+        .annotate(c=Count("id"))
+    }
+
+    daily_trend = []
+    cur = start_day
+    while cur <= end_day:
+        rec_count, rec_good = receipt_by_day.get(cur, (0, ZERO))
+        daily_trend.append(
+            {
+                "date": cur.isoformat(),
+                "label": cur.strftime("%d %b"),
+                "orders": order_by_day.get(cur, 0),
+                "issues": issue_by_day.get(cur, 0),
+                "receipts": rec_count,
+                "good_qty": float(rec_good),
+            }
+        )
+        cur += timedelta(days=1)
+
+    # Team member allocation workload (visible to Super Admin / Company Admin)
+    member_workload = []
+    if is_admin:
+        from django.contrib.auth import get_user_model
+
+        UserModel = get_user_model()
+        member_rows = (
+            UserModel.objects.filter(allocated_jobwork_orders__in=orders_qs)
+            .annotate(
+                total_orders=Count("allocated_jobwork_orders", filter=Q(allocated_jobwork_orders__in=orders_qs), distinct=True),
+                in_progress_orders=Count(
+                    "allocated_jobwork_orders",
+                    filter=Q(
+                        allocated_jobwork_orders__in=orders_qs,
+                        allocated_jobwork_orders__status__in=[
+                            JobWorkOrder.STATUS_PENDING,
+                            JobWorkOrder.STATUS_IN_PROGRESS,
+                        ],
+                    ),
+                    distinct=True,
+                ),
+                completed_orders=Count(
+                    "allocated_jobwork_orders",
+                    filter=Q(
+                        allocated_jobwork_orders__in=orders_qs,
+                        allocated_jobwork_orders__status=JobWorkOrder.STATUS_COMPLETED,
+                    ),
+                    distinct=True,
+                ),
+                overdue_orders=Count(
+                    "allocated_jobwork_orders",
+                    filter=Q(
+                        allocated_jobwork_orders__in=orders_qs,
+                        allocated_jobwork_orders__status__in=[
+                            JobWorkOrder.STATUS_PENDING,
+                            JobWorkOrder.STATUS_IN_PROGRESS,
+                        ],
+                        allocated_jobwork_orders__due_date__lt=today,
+                    ),
+                    distinct=True,
+                ),
+            )
+            .order_by("-total_orders")[:12]
+        )
+        for m in member_rows:
+            member_workload.append(
+                {
+                    "user_id": m.id,
+                    "username": m.username,
+                    "name": m.get_full_name() or m.username,
+                    "total_orders": m.total_orders,
+                    "in_progress_orders": m.in_progress_orders,
+                    "completed_orders": m.completed_orders,
+                    "overdue_orders": m.overdue_orders,
+                }
+            )
+
     return {
+        "is_admin_scope": is_admin,
+        "date_from": d_from.isoformat() if d_from else None,
+        "date_to": d_to.isoformat() if d_to else None,
         "orders": {
             "total": sum(order_counts.values()),
             "pending": order_counts.get(JobWorkOrder.STATUS_PENDING, 0),
@@ -934,4 +1095,7 @@ def get_dashboard_analytics(company):
         "stage_pipeline": stage_pipeline,
         "worker_scorecard": worker_rows,
         "overdue_assignments": overdue_items,
+        "daily_trend": daily_trend,
+        "member_workload": member_workload,
     }
+

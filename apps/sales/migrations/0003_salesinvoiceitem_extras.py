@@ -6,7 +6,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("sales", "0002_salesorder_salesorderitem_and_more"),
-        ("inventory", "0001_initial"),
+        ("inventory", "0003_enterprise_inventory_flow"),
     ]
 
     operations = [

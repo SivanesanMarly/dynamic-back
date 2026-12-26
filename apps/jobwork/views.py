@@ -38,6 +38,7 @@ from .permissions import (
     is_company_admin,
 )
 from .serializers import (
+    AllocateMembersSerializer,
     ItemRollSpecSerializer,
     JobWorkCategorySerializer,
     JobWorkerRateSerializer,
@@ -61,18 +62,38 @@ from .services import stock_check
 from .services import operations
 
 
+def _allowed_order_ids(company, user):
+    """
+    Super admins and company admins see all job work orders in the company.
+    Regular members ONLY see job work orders explicitly allocated to them.
+    """
+    if is_company_admin(user, company):
+        return None
+    return list(
+        JobWorkOrder.objects.filter(company=company, assigned_members=user).values_list("id", flat=True)
+    )
+
+
 class JobWorkBaseViewSet(SoftDeleteMixin, CompanyScopedViewSet):
-    """Common behaviour: company scoped, soft delete, audit fields, permissions."""
+    """Common behaviour: company scoped, soft delete, audit fields, permissions, date range filter."""
 
     permission_classes = [JobWorkPermission]
     permission_map = MASTER_PERMISSION_MAP
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    date_filter_field = "created_at__date"
 
     def get_queryset(self):
         qs = super().get_queryset()
         is_active = self.request.query_params.get("is_active")
         if is_active is not None:
             qs = qs.filter(is_active=is_active.lower() == "true")
+        if self.date_filter_field:
+            date_from = self.request.query_params.get("date_from")
+            date_to = self.request.query_params.get("date_to")
+            if date_from:
+                qs = qs.filter(**{f"{self.date_filter_field}__gte": date_from})
+            if date_to:
+                qs = qs.filter(**{f"{self.date_filter_field}__lte": date_to})
         return qs
 
     def perform_create(self, serializer):
@@ -127,6 +148,7 @@ class JobWorkerRateViewSet(JobWorkBaseViewSet):
         "worker", "job_type", "job_type__category", "job_type__uom"
     ).all()
     serializer_class = JobWorkerRateSerializer
+    date_filter_field = "effective_date"
     filterset_fields = ["worker", "job_type", "job_type__category"]
     search_fields = ["worker__name", "worker__worker_code", "job_type__name"]
     ordering_fields = ["worker__name", "job_type__name", "effective_date", "rate"]
@@ -186,6 +208,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
         "sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by"
     ).prefetch_related(
+        "assigned_members",
         "stages__category",
         "stages__uom",
         "stages__assignments__worker",
@@ -196,13 +219,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "stages__job_sheet__lines__product",
     )
     serializer_class = JobWorkOrderSerializer
+    date_filter_field = "order_date"
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = ["status", "sales_order", "product", "sales_order_item"]
     search_fields = [
         "order_number", "sales_order__order_number", "sales_order__customer_po_ref",
         "sales_order__customer__name", "product__name", "product__product_code",
     ]
-    ordering_fields = ["created_at", "order_number", "due_date", "status"]
+    ordering_fields = ["order_date", "created_at", "order_number", "due_date", "status"]
 
     permission_map = {
         "list": PERM_VIEW,
@@ -212,8 +236,25 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "create": PERM_ORDER_CREATE,
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
+        "allocate_members": PERM_ORDER_EDIT,
         "release_reservations": PERM_RESERVATION,
     }
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        company = self.get_company()
+        if not is_company_admin(self.request.user, company):
+            qs = qs.filter(assigned_members=self.request.user)
+        due_from = self.request.query_params.get("due_from")
+        if due_from:
+            qs = qs.filter(due_date__gte=due_from)
+        due_to = self.request.query_params.get("due_to")
+        if due_to:
+            qs = qs.filter(due_date__lte=due_to)
+        assigned_member = self.request.query_params.get("assigned_member")
+        if assigned_member and is_company_admin(self.request.user, company):
+            qs = qs.filter(assigned_members__id=assigned_member)
+        return qs.distinct()
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -235,9 +276,11 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             qty_from_stock=d.get("qty_from_stock", 0),
             qty_for_job_work=d["qty_for_job_work"],
             delivery_mode=d["delivery_mode"],
+            order_date=d.get("order_date"),
             due_date=d.get("due_date"),
             remarks=d.get("remarks", ""),
             stages=d.get("stages", []),
+            assigned_member_ids=d.get("assigned_members"),
         )
         return self._respond(order.pk, http.HTTP_201_CREATED)
 
@@ -247,6 +290,21 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         ser = JobWorkOrderUpdateSerializer(data=request.data, partial=True)
         ser.is_valid(raise_exception=True)
         svc.update_order(order.pk, request.user, ser.validated_data)
+        return self._respond(order.pk)
+
+    # ---- super admin / admin member allocation ------------------------
+    @action(detail=True, methods=["post"], url_path="allocate-members")
+    def allocate_members(self, request, pk=None):
+        company = self.get_company()
+        if not is_company_admin(request.user, company):
+            return Response(
+                {"detail": "Only a super admin or admin can allocate members to job work."},
+                status=http.HTTP_403_FORBIDDEN,
+            )
+        order = self.get_object()
+        ser = AllocateMembersSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        svc.allocate_members(order.pk, request.user, ser.validated_data["member_ids"])
         return self._respond(order.pk)
 
     # ---- stock check (request -> response) ---------------------------
@@ -324,6 +382,7 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
 
     queryset = JobWorkStage.objects.select_related("category", "uom", "job_order")
     serializer_class = JobWorkOrderSerializer  # not used directly
+    date_filter_field = None
     http_method_names = ["get", "post", "patch", "head", "options"]
     permission_map = {
         "retrieve": PERM_VIEW,
@@ -337,15 +396,19 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
 
     def get_queryset(self):
         company = self.get_company()
-        return JobWorkStage.objects.filter(job_order__company=company).select_related(
+        qs = JobWorkStage.objects.filter(job_order__company=company).select_related(
             "category", "uom", "job_order"
         )
+        if not is_company_admin(self.request.user, company):
+            qs = qs.filter(job_order__assigned_members=self.request.user)
+        return qs
 
     def _respond(self, order_id):
         order = (
             JobWorkOrder.objects.filter(company=self.get_company())
             .select_related("sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by")
             .prefetch_related(
+                "assigned_members",
                 "stages__category",
                 "stages__uom",
                 "stages__assignments__worker",
@@ -450,20 +513,73 @@ class JobWorkSetupView(CompanyScopedAPIView):
         return Response(run_setup(company))
 
 
+class JobWorkCompanyMembersView(CompanyScopedAPIView):
+    """GET /api/jobwork/members/ — Super Admin / Admin list of company users eligible for job work allocation."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        company = self.get_company()
+        if not is_company_admin(request.user, company):
+            return Response(
+                {"detail": "Only an admin or super admin can view allocatable team members."},
+                status=http.HTTP_403_FORBIDDEN,
+            )
+        from django.contrib.auth import get_user_model
+
+        UserModel = get_user_model()
+        members = (
+            UserModel.objects.filter(companies=company, is_active=True)
+            .prefetch_related("roles")
+            .order_by("first_name", "username")
+            .distinct()
+        )
+        rows = []
+        for u in members:
+            role_names = [
+                r.display_name or r.name
+                for r in u.roles.all()
+                if r.company_id == company.id
+            ]
+            full_name = (u.get_full_name() or "").strip() or u.username
+            rows.append(
+                {
+                    "id": u.id,
+                    "username": u.username,
+                    "name": full_name,
+                    "email": u.email,
+                    "is_superuser": u.is_superuser,
+                    "roles": role_names,
+                }
+            )
+        return Response(rows)
+
+
 class JobWorkDashboardView(CompanyScopedAPIView):
-    """GET /api/jobwork/dashboard/ — Control Tower KPIs, stage pipeline, and worker scorecard."""
+    """GET /api/jobwork/dashboard/ — Control Tower KPIs, charts, stage pipeline, and worker scorecard."""
 
     permission_classes = [JobWorkPermission]
     permission_map = {"get": PERM_VIEW}
 
     def get(self, request):
         company = self.get_company()
-        return Response(operations.get_dashboard_analytics(company))
+        date_from = request.query_params.get("date_from") or None
+        date_to = request.query_params.get("date_to") or None
+        return Response(
+            operations.get_dashboard_analytics(
+                company,
+                user=request.user,
+                date_from=date_from,
+                date_to=date_to,
+            )
+        )
 
 
-def _operation_queryset(company, resource):
+def _operation_queryset(company, resource, user=None):
+    allowed = _allowed_order_ids(company, user) if user is not None else None
+
     if resource == "assignments":
-        return (
+        qs = (
             JobWorkAssignment.objects.filter(stage__job_order__company=company)
             .select_related(
                 "worker",
@@ -473,11 +589,13 @@ def _operation_queryset(company, resource):
                 "stage__job_order__uom",
                 "stage__job_order__sales_order__customer",
             )
-            .prefetch_related("receipts", "issues"),
-            JobWorkAssignmentSerializer,
+            .prefetch_related("receipts", "issues")
         )
+        if allowed is not None:
+            qs = qs.filter(stage__job_order_id__in=allowed)
+        return qs, JobWorkAssignmentSerializer
     if resource == "issues":
-        return (
+        qs = (
             JobWorkIssue.objects.filter(company=company)
             .select_related(
                 "warehouse",
@@ -489,11 +607,13 @@ def _operation_queryset(company, resource):
                 "assignment__stage__job_order__sales_order",
                 "assignment__stage__job_order__product",
             )
-            .prefetch_related("lines__product", "lines__uom"),
-            JobWorkIssueSerializer,
+            .prefetch_related("lines__product", "lines__uom")
         )
+        if allowed is not None:
+            qs = qs.filter(assignment__stage__job_order_id__in=allowed)
+        return qs, JobWorkIssueSerializer
     if resource == "receipts":
-        return (
+        qs = (
             JobWorkStageReceipt.objects.filter(company=company)
             .select_related(
                 "warehouse",
@@ -505,22 +625,26 @@ def _operation_queryset(company, resource):
                 "assignment__stage__category",
                 "assignment__stage__job_order",
             )
-            .prefetch_related("shortages", "bill_lines__bill"),
-            JobWorkStageReceiptSerializer,
+            .prefetch_related("shortages", "bill_lines__bill")
         )
+        if allowed is not None:
+            qs = qs.filter(assignment__stage__job_order_id__in=allowed)
+        return qs, JobWorkStageReceiptSerializer
     if resource == "shortages":
-        return (
-            JobWorkShortage.objects.filter(assignment__stage__job_order__company=company).select_related(
-                "receipt",
-                "waived_by",
-                "assignment__worker",
-                "assignment__stage__category",
-                "assignment__stage__job_order",
-            ),
-            JobWorkShortageSerializer,
+        qs = JobWorkShortage.objects.filter(
+            assignment__stage__job_order__company=company
+        ).select_related(
+            "receipt",
+            "waived_by",
+            "assignment__worker",
+            "assignment__stage__category",
+            "assignment__stage__job_order",
         )
+        if allowed is not None:
+            qs = qs.filter(assignment__stage__job_order_id__in=allowed)
+        return qs, JobWorkShortageSerializer
     if resource == "sheets":
-        return (
+        qs = (
             JobWorkJobSheet.objects.filter(stage__job_order__company=company)
             .select_related(
                 "bom",
@@ -530,11 +654,13 @@ def _operation_queryset(company, resource):
                 "stage__job_order__product",
                 "stage__job_order__sales_order__customer",
             )
-            .prefetch_related("lines__product"),
-            JobWorkJobSheetSerializer,
+            .prefetch_related("lines__product")
         )
+        if allowed is not None:
+            qs = qs.filter(stage__job_order_id__in=allowed)
+        return qs, JobWorkJobSheetSerializer
     if resource == "bills":
-        return (
+        qs = (
             JobWorkBill.objects.filter(company=company)
             .select_related("worker", "created_by", "approved_by", "paid_by")
             .prefetch_related(
@@ -543,27 +669,31 @@ def _operation_queryset(company, resource):
                 "lines__assignment__job_type",
                 "lines__assignment__stage__category",
                 "lines__assignment__stage__job_order",
-            ),
-            JobWorkBillSerializer,
+            )
         )
+        if allowed is not None:
+            qs = qs.filter(lines__assignment__stage__job_order_id__in=allowed).distinct()
+        return qs, JobWorkBillSerializer
     raise DRFValidationError("Unknown job work resource.")
 
 
 class JobWorkOperationsView(CompanyScopedAPIView):
-    """Phase 3-7 transactional list/create endpoints; strictly RBAC & tenant-scoped."""
+    """Phase 3-7 transactional list/create endpoints; strictly RBAC, member & tenant-scoped."""
 
     permission_classes = [JobWorkPermission]
     permission_map = {"get": PERM_VIEW, "post": PERM_ORDER_EDIT}
 
     def get(self, request, resource):
         company = self.get_company()
-        qs, serializer = _operation_queryset(company, resource)
+        qs, serializer = _operation_queryset(company, resource, user=request.user)
 
         order_id = request.query_params.get("order")
         stage_id = request.query_params.get("stage")
         worker_id = request.query_params.get("worker")
         status_filter = request.query_params.get("status")
         unbilled = request.query_params.get("unbilled")
+        date_from = request.query_params.get("date_from")
+        date_to = request.query_params.get("date_to")
 
         if resource == "assignments":
             if order_id:
@@ -574,6 +704,10 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 qs = qs.filter(worker_id=worker_id)
             if status_filter:
                 qs = qs.filter(status=status_filter)
+            if date_from:
+                qs = qs.filter(assigned_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(assigned_date__lte=date_to)
         elif resource == "issues":
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
@@ -583,6 +717,10 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 qs = qs.filter(assignment__worker_id=worker_id)
             if status_filter:
                 qs = qs.filter(status=status_filter)
+            if date_from:
+                qs = qs.filter(issue_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(issue_date__lte=date_to)
         elif resource == "receipts":
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
@@ -598,6 +736,10 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                         JobWorkBill.STATUS_PAID,
                     ]
                 )
+            if date_from:
+                qs = qs.filter(receipt_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(receipt_date__lte=date_to)
         elif resource == "shortages":
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
@@ -607,27 +749,46 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 qs = qs.filter(is_waived=True)
             elif status_filter == "active":
                 qs = qs.filter(is_waived=False)
+            if date_from:
+                qs = qs.filter(shortage_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(shortage_date__lte=date_to)
         elif resource == "sheets":
             if order_id:
                 qs = qs.filter(stage__job_order_id=order_id)
             if stage_id:
                 qs = qs.filter(stage_id=stage_id)
+            if date_from:
+                qs = qs.filter(sheet_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(sheet_date__lte=date_to)
         elif resource == "bills":
             if worker_id:
                 qs = qs.filter(worker_id=worker_id)
             if status_filter:
                 qs = qs.filter(status=status_filter)
+            if date_from:
+                qs = qs.filter(bill_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(bill_date__lte=date_to)
 
         return Response(serializer(qs, many=True, context={"request": request}).data)
 
     def post(self, request, resource):
         company, data = self.get_company(), request.data
+        allowed = _allowed_order_ids(company, request.user)
+
         if resource == "assignments":
             stage = JobWorkStage.objects.filter(job_order__company=company, pk=data.get("stage")).first()
             worker = JobWorker.objects.filter(company=company, pk=data.get("worker")).first()
             job_type = JobWorkType.objects.filter(company=company, pk=data.get("job_type")).first()
             if not all((stage, worker, job_type)):
                 raise DRFValidationError("Invalid stage, worker or job type.")
+            if allowed is not None and stage.job_order_id not in allowed:
+                return Response(
+                    {"detail": "You are not allocated to this job work order."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
             row = operations.assign(
                 stage,
                 worker,
@@ -637,13 +798,16 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 request.user,
                 data.get("due_date") or None,
                 data.get("notes", ""),
+                assigned_date=data.get("assigned_date") or None,
             )
             return Response(JobWorkAssignmentSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
         if resource == "issues":
-            assignment = JobWorkAssignment.objects.filter(
-                stage__job_order__company=company, pk=data.get("assignment")
-            ).first()
+            assignment = (
+                JobWorkAssignment.objects.filter(stage__job_order__company=company, pk=data.get("assignment"))
+                .select_related("stage")
+                .first()
+            )
             from apps.delivery.models import JobWorkChallan
             from apps.inventory.models import Warehouse
             from apps.product.models import Product, UnitOfMeasure
@@ -651,6 +815,11 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             warehouse = Warehouse.objects.filter(company=company, pk=data.get("warehouse")).first()
             if not assignment or not warehouse:
                 raise DRFValidationError("Invalid assignment or warehouse.")
+            if allowed is not None and assignment.stage.job_order_id not in allowed:
+                return Response(
+                    {"detail": "You are not allocated to this job work order."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
             delivery_challan = None
             if data.get("delivery_challan"):
                 delivery_challan = JobWorkChallan.objects.filter(
@@ -692,9 +861,11 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             return Response(JobWorkIssueSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
         if resource == "receipts":
-            assignment = JobWorkAssignment.objects.filter(
-                stage__job_order__company=company, pk=data.get("assignment")
-            ).first()
+            assignment = (
+                JobWorkAssignment.objects.filter(stage__job_order__company=company, pk=data.get("assignment"))
+                .select_related("stage")
+                .first()
+            )
             from apps.inventory.models import Warehouse
             from apps.product.models import Product, UnitOfMeasure
 
@@ -703,6 +874,11 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             uom = UnitOfMeasure.objects.filter(company=company, pk=data.get("uom")).first()
             if not all((assignment, warehouse, product, uom)):
                 raise DRFValidationError("Invalid receipt fields.")
+            if allowed is not None and assignment.stage.job_order_id not in allowed:
+                return Response(
+                    {"detail": "You are not allocated to this job work order."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
             row = operations.receive(
                 company,
                 assignment,
@@ -724,11 +900,17 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             stage = JobWorkStage.objects.filter(job_order__company=company, pk=data.get("stage")).first()
             if not stage:
                 raise DRFValidationError("Invalid stage.")
+            if allowed is not None and stage.job_order_id not in allowed:
+                return Response(
+                    {"detail": "You are not allocated to this job work order."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
             row = operations.generate_job_sheet(
                 stage,
                 data.get("cut_length_inches"),
                 request.user,
                 zip_end_type=data.get("zip_end_type") or JobWorkJobSheet.ZIP_END_NONE,
+                sheet_date=data.get("sheet_date") or None,
             )
             return Response(JobWorkJobSheetSerializer(row, context={"request": request}).data)
 
@@ -736,10 +918,20 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             worker = JobWorker.objects.filter(company=company, pk=data.get("worker")).first()
             if not worker:
                 raise DRFValidationError("Invalid worker.")
+            receipt_ids = data.get("receipt_ids", [])
+            if allowed is not None and receipt_ids:
+                forbidden = JobWorkStageReceipt.objects.filter(
+                    company=company, pk__in=receipt_ids
+                ).exclude(assignment__stage__job_order_id__in=allowed).exists()
+                if forbidden:
+                    return Response(
+                        {"detail": "You are not allocated to one or more receipts in this bill."},
+                        status=http.HTTP_403_FORBIDDEN,
+                    )
             row = operations.make_bill(
                 company,
                 worker,
-                data.get("receipt_ids", []),
+                receipt_ids,
                 request.user,
                 data.get("bill_date") or timezone.localdate(),
                 data.get("remarks", ""),
@@ -759,7 +951,7 @@ class JobWorkOperationDetailView(CompanyScopedAPIView):
 
     def get(self, request, resource, pk):
         company = self.get_company()
-        qs, serializer = _operation_queryset(company, resource)
+        qs, serializer = _operation_queryset(company, resource, user=request.user)
         obj = qs.filter(pk=pk).first()
         if not obj and resource == "sheets":
             # Also support fetching a cutting job sheet by stage_id for print convenience.
@@ -778,6 +970,10 @@ class JobWorkOperationActionView(CompanyScopedAPIView):
     def post(self, request, resource, pk, action_name):
         company = self.get_company()
         data = request.data or {}
+
+        qs, _ = _operation_queryset(company, resource, user=request.user)
+        if not qs.filter(pk=pk).exists():
+            return Response({"detail": "Record not found."}, status=http.HTTP_404_NOT_FOUND)
 
         if resource == "assignments" and action_name == "cancel":
             row = operations.cancel_assignment(company, pk, request.user, data.get("reason", ""))

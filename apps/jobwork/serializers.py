@@ -53,7 +53,7 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
             "worker", "worker_name", "worker_code", "worker_phone",
             "job_type", "job_type_name", "job_type_code", "uom_code",
             "assigned_qty", "received_qty", "pending_qty",
-            "rate", "estimated_cost", "status", "due_date", "notes",
+            "rate", "estimated_cost", "status", "assigned_date", "due_date", "notes",
             "issues_count", "receipts_count",
             "cancelled_at", "cancel_reason",
             "created_at", "updated_at",
@@ -231,7 +231,7 @@ class JobWorkShortageSerializer(serializers.ModelSerializer):
     class Meta:
         model = JobWorkShortage
         fields = [
-            "id", "assignment", "receipt", "receipt_number",
+            "id", "assignment", "receipt", "receipt_number", "shortage_date",
             "order_id", "order_number", "stage_name",
             "worker_id", "worker_name",
             "material_name", "issued_qty", "used_qty", "shortage_qty",
@@ -267,7 +267,7 @@ class JobWorkJobSheetSerializer(serializers.ModelSerializer):
             "id", "stage", "stage_name", "stage_planned_qty", "stage_uom_code",
             "order_id", "order_number", "sales_order_number", "customer_name",
             "product_name", "product_code",
-            "bom", "bom_code",
+            "bom", "bom_code", "sheet_date",
             "zip_end_type", "zip_end_type_display", "margin_inches",
             "cut_length_inches", "total_inches", "inches_per_roll",
             "rolls_required", "extra_percent", "rolls_with_extra",
@@ -616,7 +616,7 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
             "status", "status_display",
             "planned_qty", "uom", "uom_code", "completed_qty",
             "assigned_total", "received_total", "has_job_sheet",
-            "due_date", "notes", "started_at",
+            "start_date", "due_date", "notes", "started_at",
             "completed_by_name", "completed_at", "completion_remarks",
             "skipped_by_name", "skipped_at",
             "skip_reason_type", "skip_reason_type_display", "skip_reason",
@@ -695,6 +695,8 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     total_stages = serializers.SerializerMethodField()
     done_stages = serializers.SerializerMethodField()
     current_stage = serializers.SerializerMethodField()
+    assigned_members = serializers.SerializerMethodField()
+    assigned_members_detail = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     cancelled_by_name = serializers.SerializerMethodField()
 
@@ -709,7 +711,8 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "ordered_qty", "qty_from_stock", "qty_for_job_work",
             "stock_available_at_creation",
             "delivery_mode", "delivery_mode_display",
-            "due_date", "status", "status_display", "remarks",
+            "order_date", "due_date", "status", "status_display", "remarks",
+            "assigned_members", "assigned_members_detail",
             "stages", "total_stages", "done_stages", "current_stage",
             "created_by_name", "created_at", "updated_at",
             "cancelled_by_name", "cancelled_at", "cancel_reason",
@@ -731,6 +734,20 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             if s.status in ("ready", "in_progress"):
                 return s.category.name
         return None
+
+    def get_assigned_members(self, obj):
+        return [u.id for u in obj.assigned_members.all()]
+
+    def get_assigned_members_detail(self, obj):
+        return [
+            {
+                "id": u.id,
+                "username": u.username,
+                "name": u.get_full_name() or u.username,
+                "email": u.email,
+            }
+            for u in obj.assigned_members.all()
+        ]
 
     def get_created_by_name(self, obj):
         return _user_name(obj.created_by)
@@ -777,6 +794,7 @@ class StageInputSerializer(serializers.Serializer):
         max_digits=15, decimal_places=4, required=False, allow_null=True
     )
     uom = serializers.IntegerField(required=False, allow_null=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
     due_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=255)
     skip = serializers.BooleanField(required=False, default=False)
@@ -796,8 +814,12 @@ class JobWorkOrderCreateSerializer(serializers.Serializer):
         choices=[c[0] for c in JobWorkOrder.DELIVERY_MODE_CHOICES],
         default=JobWorkOrder.DELIVERY_PARTIAL,
     )
+    order_date = serializers.DateField(required=False, allow_null=True)
     due_date = serializers.DateField(required=False, allow_null=True)
     remarks = serializers.CharField(required=False, allow_blank=True)
+    assigned_members = serializers.ListField(
+        child=serializers.IntegerField(), required=False
+    )
     stages = StageInputSerializer(many=True, required=False)
 
 
@@ -807,8 +829,15 @@ class JobWorkOrderUpdateSerializer(serializers.Serializer):
     delivery_mode = serializers.ChoiceField(
         choices=[c[0] for c in JobWorkOrder.DELIVERY_MODE_CHOICES], required=False
     )
+    order_date = serializers.DateField(required=False, allow_null=True)
     due_date = serializers.DateField(required=False, allow_null=True)
     remarks = serializers.CharField(required=False, allow_blank=True)
+
+
+class AllocateMembersSerializer(serializers.Serializer):
+    member_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=True
+    )
 
 
 class StageUpdateSerializer(serializers.Serializer):
@@ -816,6 +845,7 @@ class StageUpdateSerializer(serializers.Serializer):
         max_digits=15, decimal_places=4, required=False, allow_null=True
     )
     uom = serializers.IntegerField(required=False, allow_null=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
     due_date = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=255)
 
