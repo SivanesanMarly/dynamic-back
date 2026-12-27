@@ -34,6 +34,7 @@ from .permissions import (
     PERM_STAGE_CONFIRM,
     PERM_VIEW,
     JobWorkPermission,
+    get_user_allocation_roles,
     has_jobwork_permission,
     is_company_admin,
 )
@@ -48,6 +49,7 @@ from .serializers import (
     JobWorkOrderSerializer,
     JobWorkOrderUpdateSerializer,
     JobWorkTypeSerializer,
+    OrderRoleStatusUpdateSerializer,
     ReasonSerializer,
     ReleaseReservationsSerializer,
     StageConfirmSerializer,
@@ -65,12 +67,15 @@ from .services import operations
 def _allowed_order_ids(company, user):
     """
     Super admins and company admins see all job work orders in the company.
-    Regular members ONLY see job work orders explicitly allocated to them.
+    Regular members (Warehouse / Managers) ONLY see job work orders allocated to them.
     """
     if is_company_admin(user, company):
         return None
     return list(
-        JobWorkOrder.objects.filter(company=company, assigned_members=user).values_list("id", flat=True)
+        JobWorkOrder.objects.filter(company=company)
+        .filter(Q(assigned_members=user) | Q(warehouse_members=user) | Q(manager_members=user))
+        .values_list("id", flat=True)
+        .distinct()
     )
 
 
@@ -206,9 +211,13 @@ def _parse_ids(raw):
 
 class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
-        "sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by"
+        "sales_order", "sales_order__customer", "product", "uom",
+        "created_by", "cancelled_by", "forced_by",
+        "warehouse_updated_by", "manager_updated_by",
     ).prefetch_related(
         "assigned_members",
+        "warehouse_members",
+        "manager_members",
         "stages__category",
         "stages__uom",
         "stages__assignments__worker",
@@ -221,7 +230,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     serializer_class = JobWorkOrderSerializer
     date_filter_field = "order_date"
     http_method_names = ["get", "post", "patch", "head", "options"]
-    filterset_fields = ["status", "sales_order", "product", "sales_order_item"]
+    filterset_fields = ["status", "sales_order", "product", "sales_order_item", "warehouse_status", "manager_status", "is_forced_order"]
     search_fields = [
         "order_number", "sales_order__order_number", "sales_order__customer_po_ref",
         "sales_order__customer__name", "product__name", "product__product_code",
@@ -233,6 +242,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "retrieve": PERM_VIEW,
         "stock_check": PERM_VIEW,
         "reservations": PERM_VIEW,
+        "update_status": PERM_VIEW,
         "create": PERM_ORDER_CREATE,
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
@@ -244,7 +254,11 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         qs = super().get_queryset()
         company = self.get_company()
         if not is_company_admin(self.request.user, company):
-            qs = qs.filter(assigned_members=self.request.user)
+            qs = qs.filter(
+                Q(assigned_members=self.request.user)
+                | Q(warehouse_members=self.request.user)
+                | Q(manager_members=self.request.user)
+            )
         due_from = self.request.query_params.get("due_from")
         if due_from:
             qs = qs.filter(due_date__gte=due_from)
@@ -253,7 +267,11 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             qs = qs.filter(due_date__lte=due_to)
         assigned_member = self.request.query_params.get("assigned_member")
         if assigned_member and is_company_admin(self.request.user, company):
-            qs = qs.filter(assigned_members__id=assigned_member)
+            qs = qs.filter(
+                Q(assigned_members__id=assigned_member)
+                | Q(warehouse_members__id=assigned_member)
+                | Q(manager_members__id=assigned_member)
+            )
         return qs.distinct()
 
     def get_serializer_class(self):
@@ -265,14 +283,16 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         order = self.get_queryset().prefetch_related("logs__stage__category", "logs__performed_by").get(pk=order_id)
         return Response(JobWorkOrderDetailSerializer(order, context=self.get_serializer_context()).data, status=code)
 
-    # ---- create -------------------------------------------------------
+    # ---- create (normal or Admin Force Place Order) -------------------
     def create(self, request, *args, **kwargs):
         ser = JobWorkOrderCreateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
         order = svc.create_job_order(
             self.get_company(), request.user,
-            sales_order_item_id=d["sales_order_item"],
+            sales_order_item_id=d.get("sales_order_item"),
+            product_id=d.get("product"),
+            uom_id=d.get("uom"),
             qty_from_stock=d.get("qty_from_stock", 0),
             qty_for_job_work=d["qty_for_job_work"],
             delivery_mode=d["delivery_mode"],
@@ -281,6 +301,10 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             remarks=d.get("remarks", ""),
             stages=d.get("stages", []),
             assigned_member_ids=d.get("assigned_members"),
+            warehouse_member_ids=d.get("warehouse_members"),
+            manager_member_ids=d.get("manager_members"),
+            force_order=d.get("force_order", False),
+            force_reason=d.get("force_reason", ""),
         )
         return self._respond(order.pk, http.HTTP_201_CREATED)
 
@@ -292,7 +316,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         svc.update_order(order.pk, request.user, ser.validated_data)
         return self._respond(order.pk)
 
-    # ---- super admin / admin member allocation ------------------------
+    # ---- super admin / admin member allocation (Warehouse + Manager) --
     @action(detail=True, methods=["post"], url_path="allocate-members")
     def allocate_members(self, request, pk=None):
         company = self.get_company()
@@ -304,7 +328,28 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         order = self.get_object()
         ser = AllocateMembersSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        svc.allocate_members(order.pk, request.user, ser.validated_data["member_ids"])
+        svc.allocate_members(
+            order.pk,
+            request.user,
+            member_ids=ser.validated_data.get("member_ids"),
+            warehouse_member_ids=ser.validated_data.get("warehouse_member_ids"),
+            manager_member_ids=ser.validated_data.get("manager_member_ids"),
+        )
+        return self._respond(order.pk)
+
+    # ---- individual Warehouse / Manager status update -----------------
+    @action(detail=True, methods=["post"], url_path="update-status")
+    def update_status(self, request, pk=None):
+        order = self.get_object()
+        ser = OrderRoleStatusUpdateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        svc.update_role_status(
+            order.pk,
+            request.user,
+            scope=ser.validated_data.get("scope") or None,
+            new_status=ser.validated_data["status"],
+            note=ser.validated_data.get("note", ""),
+        )
         return self._respond(order.pk)
 
     # ---- stock check (request -> response) ---------------------------
@@ -400,15 +445,25 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
             "category", "uom", "job_order"
         )
         if not is_company_admin(self.request.user, company):
-            qs = qs.filter(job_order__assigned_members=self.request.user)
+            qs = qs.filter(
+                Q(job_order__assigned_members=self.request.user)
+                | Q(job_order__warehouse_members=self.request.user)
+                | Q(job_order__manager_members=self.request.user)
+            ).distinct()
         return qs
 
     def _respond(self, order_id):
         order = (
             JobWorkOrder.objects.filter(company=self.get_company())
-            .select_related("sales_order", "sales_order__customer", "product", "uom", "created_by", "cancelled_by")
+            .select_related(
+                "sales_order", "sales_order__customer", "product", "uom",
+                "created_by", "cancelled_by", "forced_by",
+                "warehouse_updated_by", "manager_updated_by",
+            )
             .prefetch_related(
                 "assigned_members",
+                "warehouse_members",
+                "manager_members",
                 "stages__category",
                 "stages__uom",
                 "stages__assignments__worker",
@@ -486,6 +541,7 @@ class JobWorkStatusView(CompanyScopedAPIView):
         codes = [c for c, _, _ in ALL_PERMISSIONS]
         existing = set(Permission.objects.filter(code__in=codes).values_list("code", flat=True))
         missing = [c for c in codes if c not in existing]
+        alloc_roles = get_user_allocation_roles(request.user, company)
 
         return Response(
             {
@@ -494,6 +550,7 @@ class JobWorkStatusView(CompanyScopedAPIView):
                 "missing_permissions": missing,
                 "categories_count": JobWorkCategory.objects.filter(company=company).count(),
                 "access": {c: has_jobwork_permission(request.user, company, c) for c in codes},
+                "allocation_roles": alloc_roles,
             }
         )
 
@@ -600,6 +657,7 @@ def _operation_queryset(company, resource, user=None):
             .select_related(
                 "warehouse",
                 "posted_by",
+                "forced_by",
                 "delivery_challan",
                 "assignment__worker",
                 "assignment__job_type",
@@ -857,6 +915,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 vehicle_number=data.get("vehicle_number", ""),
                 driver_name=data.get("driver_name", ""),
                 delivery_challan=delivery_challan,
+                force_issue=bool(data.get("force_issue")),
+                force_reason=data.get("force_reason", ""),
             )
             return Response(JobWorkIssueSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 

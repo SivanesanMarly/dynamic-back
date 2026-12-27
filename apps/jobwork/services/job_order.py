@@ -113,39 +113,82 @@ def refresh_states(order):
 # ───────────────────────────── create ──────────────────────────────
 @transaction.atomic
 def create_job_order(
-    company, user, *, sales_order_item_id, qty_from_stock, qty_for_job_work,
-    delivery_mode, due_date, remarks, stages, order_date=None, assigned_member_ids=None,
+    company, user, *, sales_order_item_id=None, product_id=None, uom_id=None,
+    qty_from_stock=0, qty_for_job_work=None,
+    delivery_mode=O.DELIVERY_PARTIAL, due_date=None, remarks="", stages=None,
+    order_date=None, assigned_member_ids=None,
+    warehouse_member_ids=None, manager_member_ids=None,
+    force_order=False, force_reason="",
 ):
     from django.contrib.auth import get_user_model
+    from django.db.models import Sum
+    from apps.inventory.models import Stock
+    from apps.product.models import Product
     from ..permissions import is_company_admin
 
-    item = (
-        SalesOrderItem.objects.select_for_update()
-        .select_related("sales_order", "item", "uom")
-        .filter(sales_order__company=company, pk=sales_order_item_id)
-        .first()
-    )
-    if not item:
-        raise ValidationError({"sales_order_item": "Order line not found."})
+    is_admin = is_company_admin(user, company)
+    force_order = bool(force_order)
+    force_reason = (force_reason or "").strip()
 
-    so = item.sales_order
-    if so.status not in ORDER_OPEN_SO_STATUSES:
-        raise ValidationError(
-            {"sales_order_item": "Job work can only be created for an approved sales order."}
-        )
+    if force_order and not is_admin:
+        raise ValidationError({"force_order": "Only an admin or super admin can force-place an order."})
 
+    so = None
+    item = None
+    product = None
+    default_uom = None
+    ordered_qty = ZERO
+    stock_avail = ZERO
     qty_stock = _dec(qty_from_stock or 0, "qty_from_stock", min_value=ZERO)
     qty_job = _dec(qty_for_job_work, "qty_for_job_work", positive=True)
 
-    remaining = stock_check.remaining_qty_for_line(item)
-    if qty_stock + qty_job > remaining:
-        raise ValidationError(
-            {
-                "qty_for_job_work": (
-                    f"Stock part + job work part ({qty_stock + qty_job}) is more than "
-                    f"the quantity still left on this line ({remaining})."
-                )
-            }
+    if sales_order_item_id:
+        item = (
+            SalesOrderItem.objects.select_for_update()
+            .select_related("sales_order", "item", "uom")
+            .filter(sales_order__company=company, pk=sales_order_item_id)
+            .first()
+        )
+        if not item:
+            raise ValidationError({"sales_order_item": "Order line not found."})
+
+        so = item.sales_order
+        if so.status not in ORDER_OPEN_SO_STATUSES and not force_order:
+            raise ValidationError(
+                {"sales_order_item": "Job work can only be created for an approved sales order."}
+            )
+
+        remaining = stock_check.remaining_qty_for_line(item)
+        if qty_stock + qty_job > remaining and not force_order:
+            raise ValidationError(
+                {
+                    "qty_for_job_work": (
+                        f"Stock part + job work part ({qty_stock + qty_job}) is more than "
+                        f"the quantity still left on this line ({remaining})."
+                    )
+                }
+            )
+        product = item.item
+        default_uom = item.uom
+        ordered_qty = item.quantity
+        stock_avail = stock_check.available_for_item(company, item)
+    else:
+        # Direct Force Place Order (e.g., product/stock not available — Admin places immediately)
+        if not force_order or not is_admin:
+            raise ValidationError(
+                {"sales_order_item": "Select a sales order line, or use Admin Force Place Order."}
+            )
+        product = Product.objects.select_related("base_uom").filter(company=company, pk=product_id).first()
+        if not product:
+            raise ValidationError({"product": "Select a valid product for the force order."})
+        default_uom = _uom(company, uom_id, field="uom") if uom_id else product.base_uom
+        if not default_uom:
+            raise ValidationError({"uom": "Unit of measure is required."})
+        ordered_qty = qty_stock + qty_job
+        stock_avail = (
+            Stock.objects.filter(company=company, product=product, uom=default_uom)
+            .aggregate(total=Sum("quantity"))["total"]
+            or ZERO
         )
 
     if delivery_mode not in dict(O.DELIVERY_MODE_CHOICES):
@@ -184,39 +227,59 @@ def create_job_order(
             _check_skip_reason(row.get("skip_reason_type", ""), row.get("skip_reason", ""))
         planned = _dec(row.get("planned_qty"), "planned_qty", allow_none=True, positive=True)
         uom = _uom(company, row.get("uom"))
-        prepared.append((cat, row, skip, planned if planned is not None else qty_job, uom or item.uom))
+        prepared.append((cat, row, skip, planned if planned is not None else qty_job, uom or default_uom))
 
     if all(p[2] for p in prepared):
         raise ValidationError({"stages": "At least one stage must be done (not skipped)."})
+
+    now = timezone.now()
 
     # ---- save ---------------------------------------------------------
     order = JobWorkOrder.objects.create(
         company=company,
         sales_order=so,
         sales_order_item=item,
-        product=item.item,
-        uom=item.uom,
-        ordered_qty=item.quantity,
+        product=product,
+        uom=default_uom,
+        ordered_qty=ordered_qty,
         qty_from_stock=qty_stock,
         qty_for_job_work=qty_job,
-        stock_available_at_creation=stock_check.available_for_item(company, item),
+        stock_available_at_creation=stock_avail,
         delivery_mode=delivery_mode,
         order_date=order_date or timezone.localdate(),
-        due_date=due_date or so.delivery_date,
+        due_date=due_date or (so.delivery_date if so else None),
+        is_forced_order=force_order,
+        force_reason=force_reason[:255] if force_order else "",
+        forced_by=user if force_order else None,
+        forced_at=now if force_order else None,
         remarks=remarks or "",
         created_by=user,
     )
 
     UserModel = get_user_model()
-    if assigned_member_ids is not None:
-        if not is_company_admin(user, company):
+    has_explicit_alloc = (
+        assigned_member_ids is not None
+        or warehouse_member_ids is not None
+        or manager_member_ids is not None
+    )
+    if has_explicit_alloc:
+        if not is_admin:
             raise ValidationError({"assigned_members": "Only a super admin or admin can allocate members."})
-        members = list(UserModel.objects.filter(pk__in=assigned_member_ids, companies=company, is_active=True))
-        order.assigned_members.set(members)
-    elif user and not is_company_admin(user, company):
+        wh_ids = list(dict.fromkeys(int(x) for x in (warehouse_member_ids or [])))
+        mgr_ids = list(dict.fromkeys(int(x) for x in (manager_member_ids or [])))
+        extra_ids = list(dict.fromkeys(int(x) for x in (assigned_member_ids or [])))
+        all_ids = list(dict.fromkeys(wh_ids + mgr_ids + extra_ids))
+
+        wh_users = list(UserModel.objects.filter(pk__in=wh_ids, companies=company, is_active=True))
+        mgr_users = list(UserModel.objects.filter(pk__in=mgr_ids, companies=company, is_active=True))
+        all_users = list(UserModel.objects.filter(pk__in=all_ids, companies=company, is_active=True))
+
+        order.warehouse_members.set(wh_users)
+        order.manager_members.set(mgr_users)
+        order.assigned_members.set(all_users)
+    elif user and not is_admin:
         order.assigned_members.add(user)
 
-    now = timezone.now()
     for cat, row, skip, planned, uom in prepared:
         JobWorkStage.objects.create(
             job_order=order,
@@ -235,17 +298,20 @@ def create_job_order(
         )
 
     refresh_states(order)
+    origin = f"from {so.order_number}" if so else "(Direct Force Order)"
+    forced_tag = f" [FORCED ORDER: {force_reason or 'Admin override'}]" if force_order else ""
     log(
-        order, "created",
-        f"Job work order created from {so.order_number} (date {order.order_date}): "
-        f"{qty_job} {item.uom.code} for job work, {qty_stock} {item.uom.code} from stock.",
+        order,
+        "forced_created" if force_order else "created",
+        f"Job work order created {origin} (date {order.order_date}): "
+        f"{qty_job} {default_uom.code} for job work, {qty_stock} {default_uom.code} from stock.{forced_tag}",
         user,
     )
     return order
 
 
 @transaction.atomic
-def allocate_members(order_id, user, member_ids):
+def allocate_members(order_id, user, member_ids=None, warehouse_member_ids=None, manager_member_ids=None):
     from django.contrib.auth import get_user_model
     from ..permissions import is_company_admin
 
@@ -254,16 +320,129 @@ def allocate_members(order_id, user, member_ids):
         raise ValidationError("Only a super admin or company admin can allocate members to job work.")
 
     UserModel = get_user_model()
-    unique_ids = list(dict.fromkeys(int(x) for x in (member_ids or [])))
-    members = list(
-        UserModel.objects.filter(pk__in=unique_ids, companies=order.company, is_active=True)
+    wh_ids = list(dict.fromkeys(int(x) for x in (warehouse_member_ids or [])))
+    mgr_ids = list(dict.fromkeys(int(x) for x in (manager_member_ids or [])))
+    extra_ids = list(dict.fromkeys(int(x) for x in (member_ids or [])))
+    combined_ids = list(dict.fromkeys(wh_ids + mgr_ids + extra_ids))
+
+    all_members = list(
+        UserModel.objects.filter(pk__in=combined_ids, companies=order.company, is_active=True)
     )
-    if len(members) != len(unique_ids):
+    if len(all_members) != len(combined_ids):
         raise ValidationError({"member_ids": "One or more selected users do not belong to this company."})
 
-    order.assigned_members.set(members)
-    names = ", ".join(m.get_full_name() or m.username for m in members) or "None (Admin only)"
-    log(order, "members_allocated", f"Allocated job work to: {names}.", user)
+    by_id = {u.id: u for u in all_members}
+    wh_users = [by_id[i] for i in wh_ids if i in by_id]
+    mgr_users = [by_id[i] for i in mgr_ids if i in by_id]
+
+    if warehouse_member_ids is not None:
+        order.warehouse_members.set(wh_users)
+    if manager_member_ids is not None:
+        order.manager_members.set(mgr_users)
+
+    # Always keep assigned_members synced as union of warehouse + manager + any direct members
+    if warehouse_member_ids is not None or manager_member_ids is not None:
+        final_wh = set(order.warehouse_members.values_list("id", flat=True))
+        final_mgr = set(order.manager_members.values_list("id", flat=True))
+        final_union = final_wh | final_mgr | set(extra_ids)
+        order.assigned_members.set(UserModel.objects.filter(pk__in=final_union, companies=order.company, is_active=True))
+    else:
+        order.assigned_members.set(all_members)
+
+    parts = []
+    wh_names = ", ".join(m.get_full_name() or m.username for m in order.warehouse_members.all())
+    mgr_names = ", ".join(m.get_full_name() or m.username for m in order.manager_members.all())
+    if wh_names:
+        parts.append(f"Warehouse: {wh_names}")
+    if mgr_names:
+        parts.append(f"Managers: {mgr_names}")
+    if not parts:
+        all_names = ", ".join(m.get_full_name() or m.username for m in order.assigned_members.all())
+        parts.append(all_names or "None (Admin only)")
+    log(order, "members_allocated", "Allocated job work — " + " | ".join(parts) + ".", user)
+    return order
+
+
+@transaction.atomic
+def update_role_status(order_id, user, *, scope=None, new_status, note=""):
+    """
+    Allows an allocated Warehouse member, Manager, or Company Admin to update
+    the Warehouse Status or Manager Status of a Job Work Order directly from
+    their login, with strict ownership checks and full activity logging.
+    """
+    from ..permissions import is_company_admin
+
+    order = _lock_order(order_id)
+    if order.status == O.STATUS_CANCELLED:
+        raise ValidationError("Cannot update status on a cancelled job work order.")
+
+    is_admin = is_company_admin(user, order.company)
+    is_wh = order.warehouse_members.filter(pk=user.pk).exists()
+    is_mgr = order.manager_members.filter(pk=user.pk).exists()
+    is_assigned = order.assigned_members.filter(pk=user.pk).exists()
+
+    if not (is_admin or is_wh or is_mgr or is_assigned):
+        raise ValidationError("You are not allocated to this job work order.")
+
+    # Auto-infer scope if caller didn't specify it
+    if not scope:
+        if is_wh and not is_mgr:
+            scope = "warehouse"
+        elif is_mgr and not is_wh:
+            scope = "manager"
+        else:
+            raise ValidationError({"scope": "Specify 'warehouse' or 'manager' status scope."})
+
+    if scope not in ("warehouse", "manager"):
+        raise ValidationError({"scope": "Scope must be 'warehouse' or 'manager'."})
+
+    if scope == "warehouse":
+        if not (is_admin or is_wh or (is_assigned and not is_mgr)):
+            raise ValidationError("Only allocated Warehouse team members or Admins can update Warehouse status.")
+        valid = dict(O.WAREHOUSE_STATUS_CHOICES)
+        if new_status not in valid:
+            raise ValidationError({"status": f"Invalid warehouse status '{new_status}'."})
+        old_label = order.get_warehouse_status_display()
+        order.warehouse_status = new_status
+        order.warehouse_status_note = (note or "").strip()[:255]
+        order.warehouse_updated_by = user
+        order.warehouse_updated_at = timezone.now()
+        if order.status == O.STATUS_PENDING and new_status in (
+            O.WH_STATUS_READY, O.WH_STATUS_DISPATCHED, O.WH_STATUS_PARTIAL_RECEIVED
+        ):
+            order.status = O.STATUS_IN_PROGRESS
+        order.save(update_fields=[
+            "warehouse_status", "warehouse_status_note",
+            "warehouse_updated_by", "warehouse_updated_at",
+            "status", "updated_at",
+        ])
+        new_label = valid[new_status]
+        suffix = f" — {order.warehouse_status_note}" if order.warehouse_status_note else ""
+        log(order, "warehouse_status", f"Warehouse status updated: {old_label} -> {new_label}{suffix}", user)
+    else:
+        if not (is_admin or is_mgr or (is_assigned and not is_wh)):
+            raise ValidationError("Only allocated Managers or Admins can update Manager status.")
+        valid = dict(O.MANAGER_STATUS_CHOICES)
+        if new_status not in valid:
+            raise ValidationError({"status": f"Invalid manager status '{new_status}'."})
+        old_label = order.get_manager_status_display()
+        order.manager_status = new_status
+        order.manager_status_note = (note or "").strip()[:255]
+        order.manager_updated_by = user
+        order.manager_updated_at = timezone.now()
+        if order.status == O.STATUS_PENDING and new_status in (
+            O.MGR_STATUS_ASSIGNED, O.MGR_STATUS_IN_PROGRESS, O.MGR_STATUS_QC_PENDING
+        ):
+            order.status = O.STATUS_IN_PROGRESS
+        order.save(update_fields=[
+            "manager_status", "manager_status_note",
+            "manager_updated_by", "manager_updated_at",
+            "status", "updated_at",
+        ])
+        new_label = valid[new_status]
+        suffix = f" — {order.manager_status_note}" if order.manager_status_note else ""
+        log(order, "manager_status", f"Manager status updated: {old_label} -> {new_label}{suffix}", user)
+
     return order
 
 
@@ -283,11 +462,12 @@ def update_order(order_id, user, data):
             )
         qty_stock = _dec(data.get("qty_from_stock", order.qty_from_stock), "qty_from_stock", min_value=ZERO)
         qty_job = _dec(data.get("qty_for_job_work", order.qty_for_job_work), "qty_for_job_work", positive=True)
-        remaining = stock_check.remaining_qty_for_line(order.sales_order_item, exclude_order_id=order.pk)
-        if qty_stock + qty_job > remaining:
-            raise ValidationError(
-                {"qty_for_job_work": f"Only {remaining} is left on this order line."}
-            )
+        if order.sales_order_item_id and not order.is_forced_order:
+            remaining = stock_check.remaining_qty_for_line(order.sales_order_item, exclude_order_id=order.pk)
+            if qty_stock + qty_job > remaining:
+                raise ValidationError(
+                    {"qty_for_job_work": f"Only {remaining} is left on this order line."}
+                )
         if (qty_stock, qty_job) != (order.qty_from_stock, order.qty_for_job_work):
             changed.append(
                 f"quantity: stock {order.qty_from_stock}->{qty_stock}, "
@@ -503,6 +683,8 @@ def unskip_stage(stage_id, user):
 # ───────────────────────── raw material reservations ──────────────────────────
 def active_reservations(order):
     """Reservations (made by 'Generate Procurement') on this order line."""
+    if not order.sales_order_item_id:
+        return StockReservation.objects.none()
     return StockReservation.objects.filter(
         company=order.company, sales_order_item=order.sales_order_item
     ).select_related("product", "uom").order_by("is_released", "id")
@@ -511,6 +693,8 @@ def active_reservations(order):
 @transaction.atomic
 def release_reservations(order_id, user, reservation_ids=None):
     order = _lock_order(order_id)
+    if not order.sales_order_item_id:
+        raise ValidationError("There is no active reservation to release for this order.")
     qs = StockReservation.objects.filter(
         company=order.company,
         sales_order_item=order.sales_order_item,

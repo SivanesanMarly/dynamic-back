@@ -102,6 +102,25 @@ class User(AbstractUser, BaseModel):
         )
         custom_perms = self.custom_permissions.filter(userpermission__company=company)
         combined = set(p.code for p in role_permissions | custom_perms)
+
+        # Auto-surface Job Work module for Warehouse / Manager users allocated to any order
+        try:
+            from apps.jobwork.permissions import (
+                PERM_ORDER_EDIT,
+                PERM_STAGE_CONFIRM,
+                PERM_VIEW,
+                get_user_allocation_roles,
+            )
+
+            alloc = get_user_allocation_roles(self, company)
+            if alloc["is_allocated"]:
+                combined.add(PERM_VIEW)
+                combined.add(PERM_ORDER_EDIT)
+            if alloc["is_manager_member"]:
+                combined.add(PERM_STAGE_CONFIRM)
+        except Exception:
+            pass
+
         return combined
 
 # Through tables

@@ -265,13 +265,41 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         (DELIVERY_FULL, "Deliver everything together after job work"),
     )
 
+    WH_STATUS_PENDING = "pending"
+    WH_STATUS_READY = "material_ready"
+    WH_STATUS_DISPATCHED = "dispatched"
+    WH_STATUS_PARTIAL_RECEIVED = "partial_received"
+    WH_STATUS_RECEIVED = "received"
+    WAREHOUSE_STATUS_CHOICES = (
+        (WH_STATUS_PENDING, "Pending Material Check"),
+        (WH_STATUS_READY, "Material Ready for Dispatch"),
+        (WH_STATUS_DISPATCHED, "Material Dispatched"),
+        (WH_STATUS_PARTIAL_RECEIVED, "Partially Received"),
+        (WH_STATUS_RECEIVED, "Received in Warehouse"),
+    )
+
+    MGR_STATUS_NOT_STARTED = "not_started"
+    MGR_STATUS_ASSIGNED = "assigned"
+    MGR_STATUS_IN_PROGRESS = "in_progress"
+    MGR_STATUS_QC_PENDING = "qc_pending"
+    MGR_STATUS_COMPLETED = "completed"
+    MGR_STATUS_ON_HOLD = "on_hold"
+    MANAGER_STATUS_CHOICES = (
+        (MGR_STATUS_NOT_STARTED, "Not Started"),
+        (MGR_STATUS_ASSIGNED, "Workers Assigned"),
+        (MGR_STATUS_IN_PROGRESS, "Work In Progress"),
+        (MGR_STATUS_QC_PENDING, "QC / Verification Pending"),
+        (MGR_STATUS_COMPLETED, "Stage Work Completed"),
+        (MGR_STATUS_ON_HOLD, "On Hold"),
+    )
+
     order_number = models.CharField(max_length=30, blank=True)
 
     sales_order = models.ForeignKey(
-        "sales.SalesOrder", on_delete=models.PROTECT, related_name="job_work_orders"
+        "sales.SalesOrder", null=True, blank=True, on_delete=models.PROTECT, related_name="job_work_orders"
     )
     sales_order_item = models.ForeignKey(
-        "sales.SalesOrderItem", on_delete=models.PROTECT, related_name="job_work_orders"
+        "sales.SalesOrderItem", null=True, blank=True, on_delete=models.PROTECT, related_name="job_work_orders"
     )
     product = models.ForeignKey(
         Product, on_delete=models.PROTECT, related_name="job_work_orders"
@@ -311,6 +339,50 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         related_name="allocated_jobwork_orders",
         help_text="Company members allocated by super admin / admin to view and work on this job order.",
     )
+    warehouse_members = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="warehouse_jobwork_orders",
+        help_text="Warehouse staff allocated to manage material dispatch, stock issue, and receipts for this order.",
+    )
+    manager_members = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="manager_jobwork_orders",
+        help_text="Managers allocated to coordinate workers, stages, and production status updates for this order.",
+    )
+
+    warehouse_status = models.CharField(
+        max_length=20, choices=WAREHOUSE_STATUS_CHOICES, default=WH_STATUS_PENDING, db_index=True
+    )
+    warehouse_status_note = models.CharField(max_length=255, blank=True)
+    warehouse_updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="warehouse_updated_jobwork_orders",
+    )
+    warehouse_updated_at = models.DateTimeField(null=True, blank=True)
+
+    manager_status = models.CharField(
+        max_length=20, choices=MANAGER_STATUS_CHOICES, default=MGR_STATUS_NOT_STARTED, db_index=True
+    )
+    manager_status_note = models.CharField(max_length=255, blank=True)
+    manager_updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="manager_updated_jobwork_orders",
+    )
+    manager_updated_at = models.DateTimeField(null=True, blank=True)
+
+    is_forced_order = models.BooleanField(
+        default=False, db_index=True,
+        help_text="True when Admin force-placed this order even though product/stock was not available.",
+    )
+    force_reason = models.CharField(max_length=255, blank=True)
+    forced_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="forced_job_work_orders",
+    )
+    forced_at = models.DateTimeField(null=True, blank=True)
+
     remarks = models.TextField(blank=True)
 
     cancelled_by = models.ForeignKey(
@@ -334,6 +406,9 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
             models.Index(fields=["company", "status"]),
             models.Index(fields=["company", "order_date"]),
             models.Index(fields=["company", "sales_order"]),
+            models.Index(fields=["company", "warehouse_status"]),
+            models.Index(fields=["company", "manager_status"]),
+            models.Index(fields=["company", "is_forced_order"]),
         ]
 
     def save(self, *args, **kwargs):
@@ -538,6 +613,15 @@ class JobWorkIssue(CompanyAwareModel, BaseModel):
         related_name="jobwork_issues",
     )
     remarks = models.TextField(blank=True)
+    is_forced = models.BooleanField(default=False, db_index=True)
+    force_reason = models.CharField(max_length=255, blank=True)
+    forced_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="forced_jobwork_issues",
+    )
     posted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -565,6 +649,10 @@ class JobWorkIssueLine(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     uom = models.ForeignKey(UnitOfMeasure, on_delete=models.PROTECT)
     qty = models.DecimalField(max_digits=15, decimal_places=4)
+    shortage_qty = models.DecimalField(
+        max_digits=15, decimal_places=4, default=Decimal("0"),
+        help_text="Unstocked shortage quantity when Admin force-issues without full warehouse stock.",
+    )
     rolls_issued = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     pullers_issued = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     deduction_rate = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))

@@ -121,6 +121,14 @@ def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes="", as
             stage.start_date = eff_assigned_date
         stage.save(update_fields=["status", "started_at", "start_date", "updated_at"])
         refresh_states(stage.job_order)
+
+    order = stage.job_order
+    if order.manager_status == JobWorkOrder.MGR_STATUS_NOT_STARTED:
+        order.manager_status = JobWorkOrder.MGR_STATUS_ASSIGNED
+        order.manager_updated_by = user
+        order.manager_updated_at = timezone.now()
+        order.save(update_fields=["manager_status", "manager_updated_by", "manager_updated_at", "updated_at"])
+
     log(
         stage.job_order,
         "worker_assigned",
@@ -189,7 +197,11 @@ def issue(
     vehicle_number="",
     driver_name="",
     delivery_challan=None,
+    force_issue=False,
+    force_reason="",
 ):
+    from ..permissions import is_company_admin
+
     assignment = (
         JobWorkAssignment.objects.select_for_update()
         .select_related("stage__job_order", "stage__category", "worker")
@@ -201,6 +213,11 @@ def issue(
         raise ValidationError({"lines": "Add at least one raw material line to issue."})
     if delivery_challan and delivery_challan.company_id != company.id:
         raise ValidationError({"delivery_challan": "Selected delivery challan belongs to another company."})
+
+    force_issue = bool(force_issue)
+    force_reason = (force_reason or "").strip()
+    if force_issue and not is_company_admin(user, company):
+        raise ValidationError({"force_issue": "Only an admin or super admin can force-issue when stock is unavailable."})
 
     # Validate & normalize lines before locking stock (ordered deterministically to avoid deadlocks).
     normalized = []
@@ -230,8 +247,13 @@ def issue(
         driver_name=(driver_name or "")[:120],
         delivery_challan=delivery_challan,
         remarks=remarks or "",
+        is_forced=False,
+        force_reason=force_reason[:255] if force_issue else "",
+        forced_by=user if force_issue else None,
         posted_by=user,
     )
+    any_forced_shortage = False
+    shortage_notes = []
     for row in normalized:
         stock = (
             Stock.objects.select_for_update()
@@ -243,32 +265,61 @@ def issue(
             )
             .first()
         )
-        if not stock or stock.quantity < row["qty"]:
-            avail = stock.quantity if stock else ZERO
-            raise ValidationError(
-                {
-                    "lines": (
-                        f"Insufficient stock for {row['product'].name} in {warehouse.name} "
-                        f"(available: {avail}, requested: {row['qty']})."
-                    )
-                }
+        avail = stock.quantity if stock else ZERO
+        if not stock or avail < row["qty"]:
+            if not force_issue:
+                raise ValidationError(
+                    {
+                        "lines": (
+                            f"Insufficient stock for {row['product'].name} in {warehouse.name} "
+                            f"(available: {avail}, requested: {row['qty']})."
+                        )
+                    }
+                )
+            any_forced_shortage = True
+            deduct = min(avail, row["qty"]) if avail > ZERO else ZERO
+            shortage = row["qty"] - deduct
+            if deduct > ZERO and stock:
+                Stock.objects.filter(pk=stock.pk).update(quantity=F("quantity") - deduct)
+                StockLedgerEntry.objects.create(
+                    company=company,
+                    product=row["product"],
+                    warehouse=warehouse,
+                    uom=row["uom"],
+                    quantity_out=deduct,
+                    transaction_type="CONSUMPTION",
+                    reference=f"Job work forced issue {issue_obj.issue_number}",
+                    transaction_date=issue_date,
+                    created_by=user,
+                )
+            JobWorkIssueLine.objects.create(issue=issue_obj, shortage_qty=shortage, **row)
+            shortage_notes.append(f"{row['product'].name} (short {shortage} {row['uom'].code})")
+        else:
+            Stock.objects.filter(pk=stock.pk).update(quantity=F("quantity") - row["qty"])
+            JobWorkIssueLine.objects.create(issue=issue_obj, shortage_qty=ZERO, **row)
+            StockLedgerEntry.objects.create(
+                company=company,
+                product=row["product"],
+                warehouse=warehouse,
+                uom=row["uom"],
+                quantity_out=row["qty"],
+                transaction_type="CONSUMPTION",
+                reference=f"Job work issue {issue_obj.issue_number}",
+                transaction_date=issue_date,
+                created_by=user,
             )
-        Stock.objects.filter(pk=stock.pk).update(quantity=F("quantity") - row["qty"])
-        JobWorkIssueLine.objects.create(issue=issue_obj, **row)
-        StockLedgerEntry.objects.create(
-            company=company,
-            product=row["product"],
-            warehouse=warehouse,
-            uom=row["uom"],
-            quantity_out=row["qty"],
-            transaction_type="CONSUMPTION",
-            reference=f"Job work issue {issue_obj.issue_number}",
-            transaction_date=issue_date,
-            created_by=user,
-        )
 
+    issue_obj.is_forced = force_issue or any_forced_shortage
     issue_obj.posted_at = timezone.now()
-    issue_obj.save(update_fields=["posted_at"])
+    issue_obj.save(update_fields=["is_forced", "posted_at"])
+
+    # Auto-update Warehouse status on the Job Work Order
+    order = assignment.stage.job_order
+    if order.warehouse_status in (JobWorkOrder.WH_STATUS_PENDING, JobWorkOrder.WH_STATUS_READY):
+        order.warehouse_status = JobWorkOrder.WH_STATUS_DISPATCHED
+        order.warehouse_updated_by = user
+        order.warehouse_updated_at = timezone.now()
+        order.save(update_fields=["warehouse_status", "warehouse_updated_by", "warehouse_updated_at", "updated_at"])
 
     # Keep reverse link on linked legacy Delivery JobWorkChallan if not already set.
     if delivery_challan and not delivery_challan.job_work_order_id:
@@ -277,13 +328,24 @@ def issue(
             job_work_assignment=assignment,
         )
 
-    log(
-        assignment.stage.job_order,
-        "material_issued",
-        f"{issue_obj.issue_number} issued ({len(normalized)} line(s)) to {assignment.worker.name}.",
-        user,
-        assignment.stage,
-    )
+    if issue_obj.is_forced:
+        short_str = f" Shortage: {', '.join(shortage_notes)}." if shortage_notes else ""
+        reason_str = f" Reason: {force_reason}." if force_reason else ""
+        log(
+            assignment.stage.job_order,
+            "forced_issue",
+            f"{issue_obj.issue_number} FORCE-ISSUED ({len(normalized)} line(s)) to {assignment.worker.name}.{short_str}{reason_str}",
+            user,
+            assignment.stage,
+        )
+    else:
+        log(
+            assignment.stage.job_order,
+            "material_issued",
+            f"{issue_obj.issue_number} issued ({len(normalized)} line(s)) to {assignment.worker.name}.",
+            user,
+            assignment.stage,
+        )
     return issue_obj
 
 
@@ -467,6 +529,21 @@ def receive(
     # so partial receipts never trigger duplicate deductions.
     if assignment.status == JobWorkAssignment.STATUS_RECEIVED:
         _reconcile_assignment_shortages(assignment, receipt)
+
+    # Auto-sync Warehouse status on the parent Job Work Order
+    order = assignment.stage.job_order
+    active_assignments = JobWorkAssignment.objects.filter(
+        stage__job_order=order
+    ).exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+    all_received = active_assignments.exists() and not active_assignments.exclude(
+        status=JobWorkAssignment.STATUS_RECEIVED
+    ).exists()
+    order.warehouse_status = (
+        JobWorkOrder.WH_STATUS_RECEIVED if all_received else JobWorkOrder.WH_STATUS_PARTIAL_RECEIVED
+    )
+    order.warehouse_updated_by = user
+    order.warehouse_updated_at = timezone.now()
+    order.save(update_fields=["warehouse_status", "warehouse_updated_by", "warehouse_updated_at", "updated_at"])
 
     log(
         assignment.stage.job_order,
@@ -775,7 +852,9 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
     is_admin = True if user is None else is_company_admin(user, company)
     allowed_order_ids = None
     if not is_admin:
-        orders_qs = orders_qs.filter(assigned_members=user)
+        orders_qs = orders_qs.filter(
+            Q(assigned_members=user) | Q(warehouse_members=user) | Q(manager_members=user)
+        ).distinct()
         allowed_order_ids = list(orders_qs.values_list("id", flat=True))
 
     if d_from:
@@ -786,6 +865,7 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
     order_counts = {
         row["status"]: row["c"] for row in orders_qs.values("status").annotate(c=Count("id"))
     }
+    forced_orders_count = orders_qs.filter(is_forced_order=True).count()
     overdue_orders = orders_qs.filter(
         status__in=[JobWorkOrder.STATUS_PENDING, JobWorkOrder.STATUS_IN_PROGRESS],
         due_date__lt=today,
@@ -1076,6 +1156,7 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
             "completed": order_counts.get(JobWorkOrder.STATUS_COMPLETED, 0),
             "cancelled": order_counts.get(JobWorkOrder.STATUS_CANCELLED, 0),
             "overdue": overdue_orders,
+            "forced": forced_orders_count,
         },
         "operations": {
             "active_assignments": active_assignments_count,
