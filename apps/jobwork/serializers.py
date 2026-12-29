@@ -10,7 +10,7 @@ from .models import (
     JobWorkStage,
     JobWorkType,
     JobWorkAssignment, JobWorkIssue, JobWorkStageReceipt, JobWorkShortage,
-    JobWorkJobSheet, JobWorkBill,
+    JobWorkJobSheet, JobWorkBill, JobWorkPayment, JobWorkPaymentTerm,
 )
 
 
@@ -317,6 +317,67 @@ class JobWorkJobSheetSerializer(serializers.ModelSerializer):
         ]
 
 
+class JobWorkPaymentTermSerializer(serializers.ModelSerializer):
+    worker_name = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    balance_amount = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
+
+    class Meta:
+        model = JobWorkPaymentTerm
+        fields = [
+            "id", "job_order", "worker", "worker_name",
+            "sequence", "term_label", "percentage",
+            "planned_amount", "paid_amount", "balance_amount",
+            "due_date", "status", "status_display", "notes",
+        ]
+        read_only_fields = fields
+
+    def get_worker_name(self, obj):
+        return obj.worker.name if obj.worker_id else None
+
+
+class JobWorkPaymentSerializer(serializers.ModelSerializer):
+    order_number = serializers.SerializerMethodField()
+    bill_number = serializers.SerializerMethodField()
+    worker_name = serializers.SerializerMethodField()
+    worker_code = serializers.SerializerMethodField()
+    payment_type_display = serializers.CharField(source="get_payment_type_display", read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    total_settled = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
+    recorded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = JobWorkPayment
+        fields = [
+            "id", "payment_number",
+            "job_order", "order_number",
+            "bill", "bill_number",
+            "payment_term",
+            "worker", "worker_name", "worker_code",
+            "payment_type", "payment_type_display", "term_label",
+            "payment_date", "amount", "tds_amount", "total_settled",
+            "payment_mode", "payment_reference",
+            "status", "status_display", "cancel_reason",
+            "remarks", "recorded_by_name", "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_order_number(self, obj):
+        return obj.job_order.order_number if obj.job_order_id else None
+
+    def get_bill_number(self, obj):
+        return obj.bill.bill_number if obj.bill_id else None
+
+    def get_worker_name(self, obj):
+        return obj.worker.name if obj.worker_id else None
+
+    def get_worker_code(self, obj):
+        return obj.worker.worker_code if obj.worker_id else None
+
+    def get_recorded_by_name(self, obj):
+        return _op_user_name(obj.recorded_by)
+
+
 class JobWorkBillSerializer(serializers.ModelSerializer):
     worker_name = serializers.CharField(source="worker.name", read_only=True)
     worker_code = serializers.CharField(source="worker.worker_code", read_only=True)
@@ -330,9 +391,12 @@ class JobWorkBillSerializer(serializers.ModelSerializer):
     worker_bank_account = serializers.CharField(source="worker.bank_account_number", read_only=True)
     worker_bank_ifsc = serializers.CharField(source="worker.bank_ifsc", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    balance_amount = serializers.DecimalField(max_digits=15, decimal_places=4, read_only=True)
     created_by_name = serializers.SerializerMethodField()
     approved_by_name = serializers.SerializerMethodField()
     paid_by_name = serializers.SerializerMethodField()
+    payments_count = serializers.SerializerMethodField()
+    payments = serializers.SerializerMethodField()
     lines = serializers.SerializerMethodField()
 
     class Meta:
@@ -345,9 +409,11 @@ class JobWorkBillSerializer(serializers.ModelSerializer):
             "worker_bank_name", "worker_bank_account", "worker_bank_ifsc",
             "bill_date", "gross_amount", "deduction_amount",
             "gst_percent", "gst_amount", "tds_percent", "tds_amount",
-            "payable_amount", "status", "status_display",
+            "payable_amount", "paid_amount", "balance_amount",
+            "status", "status_display",
             "approved_by_name", "approved_at",
             "paid_by_name", "paid_at", "payment_mode", "payment_reference",
+            "payments_count", "payments",
             "cancel_reason", "remarks", "created_by_name", "created_at", "lines",
         ]
         read_only_fields = fields
@@ -360,6 +426,37 @@ class JobWorkBillSerializer(serializers.ModelSerializer):
 
     def get_paid_by_name(self, obj):
         return _op_user_name(obj.paid_by)
+
+    def get_payments_count(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "payments" in obj._prefetched_objects_cache:
+            return sum(1 for p in obj.payments.all() if p.status == JobWorkPayment.STATUS_POSTED)
+        return obj.payments.filter(status=JobWorkPayment.STATUS_POSTED).count()
+
+    def get_payments(self, obj):
+        qs = (
+            obj.payments.all()
+            if (hasattr(obj, "_prefetched_objects_cache") and "payments" in obj._prefetched_objects_cache)
+            else obj.payments.select_related("recorded_by", "job_order", "worker").all()
+        )
+        return [
+            {
+                "id": p.id,
+                "payment_number": p.payment_number,
+                "payment_type": p.payment_type,
+                "payment_type_display": p.get_payment_type_display(),
+                "term_label": p.term_label,
+                "payment_date": p.payment_date,
+                "amount": p.amount,
+                "tds_amount": p.tds_amount,
+                "total_settled": p.total_settled,
+                "payment_mode": p.payment_mode,
+                "payment_reference": p.payment_reference,
+                "status": p.status,
+                "remarks": p.remarks,
+                "recorded_by_name": _op_user_name(p.recorded_by),
+            }
+            for p in qs
+        ]
 
     def get_lines(self, obj):
         return [

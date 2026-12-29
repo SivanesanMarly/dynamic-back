@@ -26,9 +26,12 @@ from ..models import (
     JobWorkJobSheet,
     JobWorkJobSheetLine,
     JobWorkOrder,
+    JobWorkPayment,
+    JobWorkPaymentTerm,
     JobWorkShortage,
     JobWorkStage,
     JobWorkStageReceipt,
+    JobWorker,
     JobWorkerRate,
 )
 from .job_order import log, refresh_states
@@ -733,6 +736,7 @@ def make_bill(
             bill_lines__bill__status__in=[
                 JobWorkBill.STATUS_DRAFT,
                 JobWorkBill.STATUS_APPROVED,
+                JobWorkBill.STATUS_PARTIALLY_PAID,
                 JobWorkBill.STATUS_PAID,
             ]
         )
@@ -770,6 +774,70 @@ def make_bill(
     return bill
 
 
+def _sync_bill_payment_state(bill, user=None):
+    """Recalculates bill.paid_amount and transitions bill status (approved / partially_paid / paid)."""
+    posted = bill.payments.filter(status=JobWorkPayment.STATUS_POSTED).order_by("-payment_date", "-id")
+    agg = posted.aggregate(amt=Sum("amount"), tds=Sum("tds_amount"))
+    total_paid = (agg["amt"] or ZERO) + (agg["tds"] or ZERO)
+    latest = posted.first()
+
+    bill.paid_amount = total_paid
+    if bill.status != JobWorkBill.STATUS_CANCELLED:
+        if total_paid >= bill.payable_amount and (bill.payable_amount > ZERO or total_paid > ZERO):
+            bill.status = JobWorkBill.STATUS_PAID
+            bill.paid_by = user or bill.paid_by
+            bill.paid_at = timezone.now()
+        elif total_paid > ZERO:
+            bill.status = JobWorkBill.STATUS_PARTIALLY_PAID
+            bill.paid_by = user or bill.paid_by
+            bill.paid_at = timezone.now()
+        else:
+            bill.status = JobWorkBill.STATUS_APPROVED
+            bill.paid_by = None
+            bill.paid_at = None
+
+    if latest:
+        bill.payment_mode = latest.payment_mode[:40]
+        bill.payment_reference = latest.payment_reference[:120]
+    elif total_paid == ZERO:
+        bill.payment_mode = ""
+        bill.payment_reference = ""
+
+    if user:
+        bill.updated_by = user
+    bill.save(
+        update_fields=[
+            "paid_amount",
+            "status",
+            "paid_by",
+            "paid_at",
+            "payment_mode",
+            "payment_reference",
+            "updated_by",
+            "updated_at",
+        ]
+    )
+    return bill
+
+
+def _sync_payment_term_state(term):
+    if not term:
+        return None
+    agg = term.payments.filter(status=JobWorkPayment.STATUS_POSTED).aggregate(
+        amt=Sum("amount"), tds=Sum("tds_amount")
+    )
+    total_paid = (agg["amt"] or ZERO) + (agg["tds"] or ZERO)
+    term.paid_amount = total_paid
+    if term.planned_amount > ZERO and total_paid >= term.planned_amount:
+        term.status = JobWorkPaymentTerm.STATUS_PAID
+    elif total_paid > ZERO:
+        term.status = JobWorkPaymentTerm.STATUS_PARTIAL
+    else:
+        term.status = JobWorkPaymentTerm.STATUS_PENDING
+    term.save(update_fields=["paid_amount", "status", "updated_at"])
+    return term
+
+
 @transaction.atomic
 def approve_bill(company, bill_id, user):
     bill = JobWorkBill.objects.select_for_update().filter(company=company, pk=bill_id).first()
@@ -786,30 +854,582 @@ def approve_bill(company, bill_id, user):
 
 
 @transaction.atomic
-def pay_bill(company, bill_id, user, payment_mode="", payment_reference=""):
-    bill = JobWorkBill.objects.select_for_update().filter(company=company, pk=bill_id).first()
+def pay_bill(
+    company,
+    bill_id,
+    user,
+    payment_mode="",
+    payment_reference="",
+    *,
+    amount=None,
+    tds_amount=0,
+    payment_date=None,
+    term_label="",
+    payment_type=None,
+    payment_term_id=None,
+    remarks="",
+):
+    """
+    Records a full OR partial (multi-term) payment against an Approved / Partially Paid Job Work Bill.
+    If `amount` is omitted, settles the full remaining balance (backward-compatible with one-click Mark Paid).
+    """
+    bill = (
+        JobWorkBill.objects.select_for_update()
+        .select_related("worker")
+        .filter(company=company, pk=bill_id)
+        .first()
+    )
     if not bill:
         raise ValidationError("Bill not found.")
-    if bill.status != JobWorkBill.STATUS_APPROVED:
-        raise ValidationError("Only approved bills can be marked as paid.")
-    bill.status = JobWorkBill.STATUS_PAID
-    bill.paid_by = user
-    bill.paid_at = timezone.now()
-    bill.payment_mode = (payment_mode or "Bank Transfer")[:40]
-    bill.payment_reference = (payment_reference or "")[:120]
-    bill.updated_by = user
-    bill.save(
-        update_fields=[
-            "status",
-            "paid_by",
-            "paid_at",
-            "payment_mode",
-            "payment_reference",
-            "updated_by",
-            "updated_at",
-        ]
+    if bill.status not in (JobWorkBill.STATUS_APPROVED, JobWorkBill.STATUS_PARTIALLY_PAID):
+        raise ValidationError("Only approved or partially paid bills can accept payments.")
+
+    remaining = bill.balance_amount
+    tds = _decimal(tds_amount, "tds_amount")
+    if amount in (None, ""):
+        pay_amt = max(ZERO, remaining - tds)
+    else:
+        pay_amt = _decimal(amount, "amount")
+
+    settled = pay_amt + tds
+    if settled <= ZERO and remaining > ZERO:
+        raise ValidationError({"amount": "Payment amount must be greater than zero."})
+    if remaining > ZERO and settled > remaining + Decimal("0.01"):
+        raise ValidationError(
+            {"amount": f"Payment ({settled:.2f}) exceeds remaining bill balance ({remaining:.2f})."}
+        )
+
+    # Link to the bill's job work order automatically when all lines share one order
+    order_ids = list(
+        bill.lines.values_list("assignment__stage__job_order_id", flat=True).distinct()
     )
+    linked_order = (
+        JobWorkOrder.objects.filter(company=company, pk=order_ids[0]).first()
+        if len(order_ids) == 1
+        else None
+    )
+
+    term = None
+    if payment_term_id:
+        term = JobWorkPaymentTerm.objects.filter(company=company, pk=payment_term_id).first()
+        if not term:
+            raise ValidationError({"payment_term": "Payment term not found."})
+        if not linked_order:
+            linked_order = term.job_order
+
+    existing_count = bill.payments.filter(status=JobWorkPayment.STATUS_POSTED).count()
+    is_final = remaining <= settled + Decimal("0.01")
+    inferred_type = (
+        payment_type
+        if payment_type in dict(JobWorkPayment.TYPE_CHOICES)
+        else (JobWorkPayment.TYPE_FINAL if is_final else JobWorkPayment.TYPE_INSTALLMENT)
+    )
+    label = (term_label or (term.term_label if term else "") or (
+        "Final Settlement" if is_final and existing_count > 0 else f"Term {existing_count + 1} Payment"
+    ))[:120]
+
+    payment = JobWorkPayment.objects.create(
+        company=company,
+        job_order=linked_order,
+        bill=bill,
+        payment_term=term,
+        worker=bill.worker,
+        payment_type=inferred_type,
+        term_label=label,
+        payment_date=payment_date or timezone.localdate(),
+        amount=pay_amt,
+        tds_amount=tds,
+        payment_mode=(payment_mode or "NEFT")[:40],
+        payment_reference=(payment_reference or "")[:120],
+        recorded_by=user,
+        remarks=(remarks or "")[:255],
+        created_by=user,
+    )
+    auto_assign_financial_year(payment, company)
+    if payment.financial_year_id:
+        payment.save(update_fields=["financial_year"])
+
+    _sync_bill_payment_state(bill, user=user)
+    if term:
+        _sync_payment_term_state(term)
+
+    if linked_order:
+        ref_txt = f" · Ref {payment.payment_reference}" if payment.payment_reference else ""
+        log(
+            linked_order,
+            "payment_recorded",
+            f"{payment.payment_number} ({label}) recorded against {bill.bill_number}: "
+            f"₹{pay_amt:.2f}" + (f" + TDS ₹{tds:.2f}" if tds > ZERO else "") +
+            f" via {payment.payment_mode}{ref_txt}. Bill balance: ₹{bill.balance_amount:.2f}.",
+            user,
+        )
+
     return bill
+
+
+@transaction.atomic
+def record_payment(
+    company,
+    user,
+    *,
+    job_order_id=None,
+    bill_id=None,
+    worker_id=None,
+    payment_term_id=None,
+    payment_type=JobWorkPayment.TYPE_ADVANCE,
+    term_label="",
+    payment_date=None,
+    amount=0,
+    tds_amount=0,
+    payment_mode="NEFT",
+    payment_reference="",
+    remarks="",
+):
+    """
+    Records a standalone multi-term payment (e.g., Term 1 Advance directly on a Job Work Order
+    before billing, OR a part payment linked to a specific Job Work Bill).
+    """
+    if bill_id:
+        bill = pay_bill(
+            company,
+            bill_id,
+            user,
+            payment_mode=payment_mode,
+            payment_reference=payment_reference,
+            amount=amount,
+            tds_amount=tds_amount,
+            payment_date=payment_date,
+            term_label=term_label,
+            payment_type=payment_type,
+            payment_term_id=payment_term_id,
+            remarks=remarks,
+        )
+        return bill.payments.filter(status=JobWorkPayment.STATUS_POSTED).order_by("-id").first()
+
+    order = None
+    if job_order_id:
+        order = JobWorkOrder.objects.filter(company=company, pk=job_order_id).first()
+        if not order:
+            raise ValidationError({"job_order": "Job work order not found."})
+
+    term = None
+    if payment_term_id:
+        term = JobWorkPaymentTerm.objects.select_related("job_order", "worker").filter(
+            company=company, pk=payment_term_id
+        ).first()
+        if not term:
+            raise ValidationError({"payment_term": "Payment term not found."})
+        if not order:
+            order = term.job_order
+
+    worker = None
+    if worker_id:
+        worker = JobWorker.objects.filter(company=company, pk=worker_id).first()
+        if not worker:
+            raise ValidationError({"worker": "Job worker not found."})
+    elif term and term.worker_id:
+        worker = term.worker
+
+    if not order and not worker:
+        raise ValidationError("Select a Job Work Order, Worker Bill, or Job Worker for this payment.")
+
+    pay_amt = _decimal(amount, "amount", positive=True)
+    tds = _decimal(tds_amount, "tds_amount")
+    if payment_type not in dict(JobWorkPayment.TYPE_CHOICES):
+        payment_type = JobWorkPayment.TYPE_ADVANCE
+
+    existing_count = (
+        JobWorkPayment.objects.filter(
+            company=company, job_order=order, status=JobWorkPayment.STATUS_POSTED
+        ).count()
+        if order
+        else 0
+    )
+    label = (
+        term_label
+        or (term.term_label if term else "")
+        or (
+            f"Term {existing_count + 1} Advance"
+            if payment_type == JobWorkPayment.TYPE_ADVANCE
+            else f"Term {existing_count + 1} Payment"
+        )
+    )[:120]
+
+    payment = JobWorkPayment.objects.create(
+        company=company,
+        job_order=order,
+        bill=None,
+        payment_term=term,
+        worker=worker,
+        payment_type=payment_type,
+        term_label=label,
+        payment_date=payment_date or timezone.localdate(),
+        amount=pay_amt,
+        tds_amount=tds,
+        payment_mode=(payment_mode or "NEFT")[:40],
+        payment_reference=(payment_reference or "")[:120],
+        recorded_by=user,
+        remarks=(remarks or "")[:255],
+        created_by=user,
+    )
+    auto_assign_financial_year(payment, company)
+    if payment.financial_year_id:
+        payment.save(update_fields=["financial_year"])
+
+    if term:
+        _sync_payment_term_state(term)
+
+    if order:
+        worker_txt = f" to {worker.name}" if worker else ""
+        ref_txt = f" · Ref {payment.payment_reference}" if payment.payment_reference else ""
+        log(
+            order,
+            "payment_recorded",
+            f"{payment.payment_number} ({label}){worker_txt}: ₹{pay_amt:.2f}"
+            + (f" + TDS ₹{tds:.2f}" if tds > ZERO else "")
+            + f" via {payment.payment_mode}{ref_txt}.",
+            user,
+        )
+
+    return payment
+
+
+@transaction.atomic
+def cancel_payment(company, payment_id, user, reason=""):
+    payment = (
+        JobWorkPayment.objects.select_for_update()
+        .select_related("bill", "payment_term", "job_order")
+        .filter(company=company, pk=payment_id)
+        .first()
+    )
+    if not payment:
+        raise ValidationError("Payment record not found.")
+    if payment.status == JobWorkPayment.STATUS_CANCELLED:
+        raise ValidationError("Payment is already cancelled.")
+
+    payment.status = JobWorkPayment.STATUS_CANCELLED
+    payment.cancel_reason = (reason or "")[:255]
+    payment.updated_by = user
+    payment.save(update_fields=["status", "cancel_reason", "updated_by", "updated_at"])
+
+    if payment.bill_id:
+        _sync_bill_payment_state(payment.bill, user=user)
+    if payment.payment_term_id:
+        _sync_payment_term_state(payment.payment_term)
+    if payment.job_order_id:
+        log(
+            payment.job_order,
+            "payment_cancelled",
+            f"Cancelled payment {payment.payment_number} ({payment.term_label or payment.get_payment_type_display()} · "
+            f"₹{payment.amount:.2f}). {payment.cancel_reason}".strip(),
+            user,
+        )
+    return payment
+
+
+@transaction.atomic
+def save_order_payment_terms(order_id, user, terms):
+    """
+    Replaces/updates the planned multi-term payment schedule on a Job Work Order.
+    Existing terms with recorded payments are updated in place (never orphaned).
+    """
+    order = JobWorkOrder.objects.select_for_update().get(pk=order_id)
+    if order.status == JobWorkOrder.STATUS_CANCELLED:
+        raise ValidationError("Cannot edit payment terms on a cancelled job work order.")
+
+    company = order.company
+    existing_by_id = {t.id: t for t in order.payment_terms.filter(is_deleted=False)}
+    kept_ids = set()
+
+    for idx, row in enumerate(terms or [], start=1):
+        term_id = row.get("id")
+        label = (row.get("term_label") or f"Term {idx}").strip()[:120]
+        pct = _decimal(row.get("percentage", 0), "percentage")
+        planned = _decimal(row.get("planned_amount", 0), "planned_amount")
+        due_date = row.get("due_date") or None
+        notes = (row.get("notes") or "")[:255]
+        worker = None
+        if row.get("worker"):
+            worker = JobWorker.objects.filter(company=company, pk=row["worker"]).first()
+
+        if term_id and int(term_id) in existing_by_id:
+            term = existing_by_id[int(term_id)]
+            term.sequence = idx
+            term.term_label = label
+            term.percentage = pct
+            term.planned_amount = planned
+            term.due_date = due_date
+            term.worker = worker
+            term.notes = notes
+            term.updated_by = user
+            term.save()
+            _sync_payment_term_state(term)
+            kept_ids.add(term.id)
+        else:
+            term = JobWorkPaymentTerm.objects.create(
+                company=company,
+                job_order=order,
+                worker=worker,
+                sequence=idx,
+                term_label=label,
+                percentage=pct,
+                planned_amount=planned,
+                due_date=due_date,
+                notes=notes,
+                created_by=user,
+            )
+            kept_ids.add(term.id)
+
+    # Remove deleted terms that have no posted payments
+    for tid, old_term in existing_by_id.items():
+        if tid not in kept_ids:
+            if old_term.payments.filter(status=JobWorkPayment.STATUS_POSTED).exists():
+                raise ValidationError(
+                    f"Cannot remove '{old_term.term_label}' because payments are already recorded against it."
+                )
+            old_term.delete()
+
+    log(
+        order,
+        "payment_terms_updated",
+        f"Updated payment schedule with {len(kept_ids)} term(s).",
+        user,
+    )
+    return list(order.payment_terms.filter(is_deleted=False).order_by("sequence", "id"))
+
+
+def get_order_accounts(order):
+    """Complete live multi-term accounts summary for a single Job Work Order."""
+    assignments = JobWorkAssignment.objects.filter(
+        stage__job_order=order
+    ).exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+    estimated_value = sum(((a.assigned_qty or ZERO) * (a.rate or ZERO) for a in assignments), ZERO)
+
+    bills_qs = (
+        JobWorkBill.objects.filter(
+            company=order.company,
+            lines__assignment__stage__job_order=order,
+        )
+        .exclude(status=JobWorkBill.STATUS_CANCELLED)
+        .select_related("worker")
+        .distinct()
+        .order_by("-bill_date", "-id")
+    )
+    bills = list(bills_qs)
+    bill_ids = [b.id for b in bills]
+
+    billed_gross = sum((b.gross_amount or ZERO for b in bills), ZERO)
+    shortage_deductions = sum((b.deduction_amount or ZERO for b in bills), ZERO)
+    gst_total = sum((b.gst_amount or ZERO for b in bills), ZERO)
+    tds_total = sum((b.tds_amount or ZERO for b in bills), ZERO)
+    total_billed_payable = sum((b.payable_amount or ZERO for b in bills), ZERO)
+
+    payments_qs = (
+        JobWorkPayment.objects.filter(company=order.company)
+        .filter(Q(job_order=order) | Q(bill_id__in=bill_ids))
+        .select_related("worker", "bill", "payment_term", "recorded_by", "job_order")
+        .distinct()
+        .order_by("-payment_date", "-id")
+    )
+    payments = list(payments_qs)
+    posted_payments = [p for p in payments if p.status == JobWorkPayment.STATUS_POSTED]
+
+    advance_paid = sum((p.total_settled for p in posted_payments if p.bill_id is None), ZERO)
+    bill_installments_paid = sum((p.total_settled for p in posted_payments if p.bill_id is not None), ZERO)
+    total_paid = advance_paid + bill_installments_paid
+
+    terms = list(
+        order.payment_terms.filter(is_deleted=False)
+        .select_related("worker")
+        .order_by("sequence", "id")
+    )
+    planned_terms_total = sum((t.planned_amount or ZERO for t in terms), ZERO)
+
+    # Effective contract value = billed if billed > 0 else max(estimated from assignments, planned terms)
+    contract_total = max(total_billed_payable, estimated_value, planned_terms_total)
+    balance_payable = max(ZERO, contract_total - total_paid)
+    bill_balance_due = sum((b.balance_amount for b in bills), ZERO)
+
+    return {
+        "order_id": order.id,
+        "order_number": order.order_number,
+        "job_work_mode": order.job_work_mode,
+        "summary": {
+            "estimated_value": float(estimated_value),
+            "planned_terms_total": float(planned_terms_total),
+            "billed_gross": float(billed_gross),
+            "shortage_deductions": float(shortage_deductions),
+            "gst_total": float(gst_total),
+            "tds_total": float(tds_total),
+            "total_billed_payable": float(total_billed_payable),
+            "contract_total": float(contract_total),
+            "advance_paid": float(advance_paid),
+            "bill_installments_paid": float(bill_installments_paid),
+            "total_paid": float(total_paid),
+            "balance_payable": float(balance_payable),
+            "bill_balance_due": float(bill_balance_due),
+            "payment_progress_pct": (
+                round(min(100.0, float((total_paid / contract_total) * 100)), 1)
+                if contract_total > ZERO
+                else 0.0
+            ),
+        },
+        "terms": terms,
+        "bills": bills,
+        "payments": payments,
+    }
+
+
+def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
+    """
+    Party-wise Accounts Ledger for External Job Workers:
+    - Summaries per worker (Total Billed, Advances, Installments Paid, Outstanding Balance)
+    - Chronological Debit/Credit statement (Bills vs Multi-Term Payments with running balance)
+    """
+    bills_qs = (
+        JobWorkBill.objects.filter(company=company)
+        .exclude(status__in=[JobWorkBill.STATUS_CANCELLED, JobWorkBill.STATUS_DRAFT])
+        .select_related("worker")
+        .prefetch_related("lines__assignment__stage__job_order")
+    )
+    payments_qs = (
+        JobWorkPayment.objects.filter(company=company, status=JobWorkPayment.STATUS_POSTED)
+        .select_related("worker", "bill", "job_order", "payment_term")
+    )
+
+    if worker_id:
+        bills_qs = bills_qs.filter(worker_id=worker_id)
+        payments_qs = payments_qs.filter(worker_id=worker_id)
+    if date_from:
+        bills_qs = bills_qs.filter(bill_date__gte=date_from)
+        payments_qs = payments_qs.filter(payment_date__gte=date_from)
+    if date_to:
+        bills_qs = bills_qs.filter(bill_date__lte=date_to)
+        payments_qs = payments_qs.filter(payment_date__lte=date_to)
+
+    bills = list(bills_qs)
+    payments = list(payments_qs)
+
+    worker_map = {}
+
+    def _slot(w):
+        if not w:
+            return None
+        if w.id not in worker_map:
+            worker_map[w.id] = {
+                "worker_id": w.id,
+                "worker_name": w.name,
+                "worker_code": w.worker_code,
+                "phone": w.phone,
+                "total_billed": ZERO,
+                "bill_payments": ZERO,
+                "advance_paid": ZERO,
+                "total_paid": ZERO,
+                "outstanding_balance": ZERO,
+                "bills_count": 0,
+                "payments_count": 0,
+            }
+        return worker_map[w.id]
+
+    entries = []
+    for b in bills:
+        slot = _slot(b.worker)
+        if slot:
+            slot["total_billed"] += b.payable_amount or ZERO
+            slot["bills_count"] += 1
+        order_nums = sorted({
+            ln.assignment.stage.job_order.order_number
+            for ln in b.lines.all()
+            if ln.assignment_id
+        })
+        entries.append(
+            {
+                "id": f"bill-{b.id}",
+                "record_id": b.id,
+                "entry_type": "bill",
+                "date": str(b.bill_date),
+                "ref_number": b.bill_number,
+                "worker_id": b.worker_id,
+                "worker_name": b.worker.name,
+                "order_number": ", ".join(order_nums) if order_nums else None,
+                "description": f"Worker Bill ({b.get_status_display()})",
+                "payment_mode": "",
+                "payment_reference": "",
+                "credit": float(b.payable_amount or ZERO),
+                "debit": 0.0,
+                "sort_key": (str(b.bill_date), 0, b.id),
+            }
+        )
+
+    for p in payments:
+        settled = p.total_settled
+        slot = _slot(p.worker)
+        if slot:
+            if p.bill_id:
+                slot["bill_payments"] += settled
+            else:
+                slot["advance_paid"] += settled
+            slot["total_paid"] += settled
+            slot["payments_count"] += 1
+        entries.append(
+            {
+                "id": f"pay-{p.id}",
+                "record_id": p.id,
+                "entry_type": "payment",
+                "date": str(p.payment_date),
+                "ref_number": p.payment_number,
+                "worker_id": p.worker_id,
+                "worker_name": p.worker.name if p.worker_id else "Internal / Direct",
+                "order_number": p.job_order.order_number if p.job_order_id else None,
+                "description": (
+                    f"{p.term_label or p.get_payment_type_display()}"
+                    + (f" ({p.bill.bill_number})" if p.bill_id else " (Advance)")
+                ),
+                "payment_mode": p.payment_mode,
+                "payment_reference": p.payment_reference,
+                "credit": 0.0,
+                "debit": float(settled),
+                "sort_key": (str(p.payment_date), 1, p.id),
+            }
+        )
+
+    entries.sort(key=lambda e: e["sort_key"])
+    running = 0.0
+    for e in entries:
+        running = round(running + e["credit"] - e["debit"], 2)
+        e["running_balance"] = running
+        del e["sort_key"]
+
+    workers_summary = []
+    for s in sorted(worker_map.values(), key=lambda x: x["worker_name"].lower()):
+        outstanding = s["total_billed"] - s["total_paid"]
+        workers_summary.append(
+            {
+                "worker_id": s["worker_id"],
+                "worker_name": s["worker_name"],
+                "worker_code": s["worker_code"],
+                "phone": s["phone"],
+                "total_billed": float(s["total_billed"]),
+                "bill_payments": float(s["bill_payments"]),
+                "advance_paid": float(s["advance_paid"]),
+                "total_paid": float(s["total_paid"]),
+                "outstanding_balance": float(outstanding),
+                "bills_count": s["bills_count"],
+                "payments_count": s["payments_count"],
+            }
+        )
+
+    totals = {
+        "total_billed": round(sum(w["total_billed"] for w in workers_summary), 2),
+        "total_paid": round(sum(w["total_paid"] for w in workers_summary), 2),
+        "advance_paid": round(sum(w["advance_paid"] for w in workers_summary), 2),
+        "outstanding_balance": round(sum(w["outstanding_balance"] for w in workers_summary), 2),
+    }
+    return {
+        "totals": totals,
+        "workers": workers_summary,
+        "entries": entries,
+    }
 
 
 @transaction.atomic
@@ -817,8 +1437,10 @@ def cancel_bill(company, bill_id, user, reason=""):
     bill = JobWorkBill.objects.select_for_update().filter(company=company, pk=bill_id).first()
     if not bill:
         raise ValidationError("Bill not found.")
-    if bill.status == JobWorkBill.STATUS_PAID:
-        raise ValidationError("A paid bill cannot be cancelled.")
+    if bill.status in (JobWorkBill.STATUS_PAID, JobWorkBill.STATUS_PARTIALLY_PAID):
+        raise ValidationError(
+            "A bill with recorded payments cannot be cancelled. Cancel its payment entries first."
+        )
     if bill.status == JobWorkBill.STATUS_CANCELLED:
         raise ValidationError("Bill is already cancelled.")
     bill.status = JobWorkBill.STATUS_CANCELLED
@@ -949,6 +1571,7 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None, jo
         bill_lines__bill__status__in=[
             JobWorkBill.STATUS_DRAFT,
             JobWorkBill.STATUS_APPROVED,
+            JobWorkBill.STATUS_PARTIALLY_PAID,
             JobWorkBill.STATUS_PAID,
         ]
     ).count()
@@ -956,11 +1579,17 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None, jo
     draft_bills_payable = (
         bills_qs.filter(status=JobWorkBill.STATUS_DRAFT).aggregate(t=Sum("payable_amount"))["t"] or ZERO
     )
-    approved_bills_payable = (
-        bills_qs.filter(status=JobWorkBill.STATUS_APPROVED).aggregate(t=Sum("payable_amount"))["t"] or ZERO
+    open_approved_agg = bills_qs.filter(
+        status__in=[JobWorkBill.STATUS_APPROVED, JobWorkBill.STATUS_PARTIALLY_PAID]
+    ).aggregate(payable=Sum("payable_amount"), paid=Sum("paid_amount"))
+    approved_bills_payable = max(
+        ZERO, (open_approved_agg["payable"] or ZERO) - (open_approved_agg["paid"] or ZERO)
     )
     paid_bills_total = (
-        bills_qs.filter(status=JobWorkBill.STATUS_PAID).aggregate(t=Sum("payable_amount"))["t"] or ZERO
+        bills_qs.filter(
+            status__in=[JobWorkBill.STATUS_PARTIALLY_PAID, JobWorkBill.STATUS_PAID]
+        ).aggregate(t=Sum("paid_amount"))["t"]
+        or ZERO
     )
     total_shortage_deduction = shortages_qs.aggregate(t=Sum("deduction_amount"))["t"] or ZERO
     linked_delivery_challans = dc_qs.count()
