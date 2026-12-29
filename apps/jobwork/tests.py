@@ -1260,6 +1260,86 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(dash_int["orders"]["external"], len(ext_ids))
         self.assertEqual(dash_int["orders"]["internal"], 1)
 
+    def test_midway_migration_internal_and_external(self):
+        from apps.inventory.models import Department
 
+        self.client.force_authenticate(self.admin)
+        dept = Department.objects.create(
+            company=self.company,
+            warehouse=self.wh1,
+            name="Assembly Floor",
+            code="ASM-FL",
+        )
 
+        # 1. Start an Internal Job Work order for 60 pcs and complete Stage 1
+        int_o = self.create_order(
+            qty_for_job_work="60", job_work_mode="internal", department=dept.id
+        ).json()
+        stage1_id = int_o["stages"][0]["id"]
+        c_res = self.client.post(
+            f"/api/jobwork/stages/{stage1_id}/confirm/",
+            {"completed_qty": "60", "remarks": "Done internally"},
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(c_res.status_code, 200, c_res.content)
 
+        # 2. Halfway through, split-migrate 30 pcs from Internal -> External
+        split_res = self.client.post(
+            f"/api/jobwork/orders/{int_o['id']}/migrate-mode/",
+            {
+                "target_mode": "external",
+                "migration_type": "split",
+                "migrate_qty": "30",
+                "reason": "Machine overload — outsourcing half to vendor",
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(split_res.status_code, 200, split_res.content)
+        payload = split_res.json()
+        parent = payload["order"]
+        child = payload["migrated_order"]
+        self.assertIsNotNone(child)
+        self.assertEqual(parent["job_work_mode"], "internal")
+        self.assertEqual(D(parent["qty_for_job_work"]), D("30"))
+        self.assertEqual(len(parent["migrated_orders"]), 1)
+        self.assertEqual(parent["migrated_orders"][0]["id"], child["id"])
+
+        self.assertEqual(child["job_work_mode"], "external")
+        self.assertEqual(child["migrated_from_order"], parent["id"])
+        self.assertEqual(child["migrated_from_order_number"], parent["order_number"])
+        self.assertEqual(child["migrated_from_mode"], "internal")
+        self.assertEqual(D(child["qty_for_job_work"]), D("30"))
+        # Stage 1 (already completed on parent) is auto-skipped as already_finished; Stage 2 is ready
+        self.assertEqual(child["stages"][0]["status"], "skipped")
+        self.assertEqual(child["stages"][0]["skip_reason_type"], "already_finished")
+        self.assertEqual(child["stages"][1]["status"], "ready")
+
+        # 3. Same in reverse: migrate the External child order in-place back to Internal
+        switch_res = self.client.post(
+            f"/api/jobwork/orders/{child['id']}/migrate-mode/",
+            {
+                "target_mode": "internal",
+                "migration_type": "switch",
+                "department": dept.id,
+                "reason": "Vendor delayed — pulling back in-house",
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(switch_res.status_code, 200, switch_res.content)
+        switched = switch_res.json()["order"]
+        self.assertIsNone(switch_res.json()["migrated_order"])
+        self.assertEqual(switched["job_work_mode"], "internal")
+        self.assertEqual(switched["migrated_from_mode"], "external")
+        self.assertEqual(switched["department"], dept.id)
+
+        # 4. Guardrails: cannot migrate to same mode
+        bad = self.client.post(
+            f"/api/jobwork/orders/{switched['id']}/migrate-mode/",
+            {"target_mode": "internal", "migration_type": "switch"},
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(bad.status_code, 400)

@@ -405,6 +405,22 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
     )
     forced_at = models.DateTimeField(null=True, blank=True)
 
+    migrated_from_order = models.ForeignKey(
+        "self", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="migrated_orders",
+        help_text="Original Job Work Order when split/migrated mid-way between Internal and External.",
+    )
+    migrated_from_mode = models.CharField(
+        max_length=12, choices=JOB_WORK_MODE_CHOICES, blank=True,
+        help_text="Previous mode (Internal or External) before mid-way migration.",
+    )
+    migrated_at = models.DateTimeField(null=True, blank=True)
+    migrated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="migrated_job_work_orders",
+    )
+    migration_reason = models.CharField(max_length=255, blank=True)
+
     remarks = models.TextField(blank=True)
 
     cancelled_by = models.ForeignKey(
