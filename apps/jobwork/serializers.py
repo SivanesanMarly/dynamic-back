@@ -733,6 +733,10 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     warehouse_updated_by_name = serializers.SerializerMethodField()
     manager_updated_by_name = serializers.SerializerMethodField()
     forced_by_name = serializers.SerializerMethodField()
+    migrated_from_order_number = serializers.SerializerMethodField()
+    migrated_from_mode_display = serializers.SerializerMethodField()
+    migrated_by_name = serializers.SerializerMethodField()
+    migrated_orders = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     cancelled_by_name = serializers.SerializerMethodField()
 
@@ -758,6 +762,10 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "manager_status", "manager_status_display", "manager_status_note",
             "manager_updated_by_name", "manager_updated_at",
             "is_forced_order", "force_reason", "forced_by_name", "forced_at",
+            "migrated_from_order", "migrated_from_order_number",
+            "migrated_from_mode", "migrated_from_mode_display",
+            "migrated_at", "migrated_by_name", "migration_reason",
+            "migrated_orders",
             "my_allocation_roles",
             "stages", "total_stages", "done_stages", "current_stage",
             "created_by_name", "created_at", "updated_at",
@@ -853,6 +861,31 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
 
     def get_forced_by_name(self, obj):
         return _user_name(obj.forced_by)
+
+    def get_migrated_from_order_number(self, obj):
+        return obj.migrated_from_order.order_number if obj.migrated_from_order_id else None
+
+    def get_migrated_from_mode_display(self, obj):
+        return obj.get_migrated_from_mode_display() if obj.migrated_from_mode else None
+
+    def get_migrated_by_name(self, obj):
+        return _user_name(obj.migrated_by)
+
+    def get_migrated_orders(self, obj):
+        return [
+            {
+                "id": child.id,
+                "order_number": child.order_number,
+                "job_work_mode": child.job_work_mode,
+                "job_work_mode_display": child.get_job_work_mode_display(),
+                "qty_for_job_work": child.qty_for_job_work,
+                "uom_code": child.uom.code,
+                "status": child.status,
+                "status_display": child.get_status_display(),
+            }
+            for child in obj.migrated_orders.all()
+            if not child.is_deleted
+        ]
 
     def get_created_by_name(self, obj):
         return _user_name(obj.created_by)
@@ -1003,3 +1036,18 @@ class ReleaseReservationsSerializer(serializers.Serializer):
     reservation_ids = serializers.ListField(
         child=serializers.IntegerField(), required=False
     )
+
+
+class MigrateJobWorkModeSerializer(serializers.Serializer):
+    target_mode = serializers.ChoiceField(
+        choices=[c[0] for c in JobWorkOrder.JOB_WORK_MODE_CHOICES]
+    )
+    migration_type = serializers.ChoiceField(
+        choices=["switch", "split"], required=False, default="switch"
+    )
+    migrate_qty = serializers.DecimalField(
+        max_digits=15, decimal_places=4, required=False, allow_null=True
+    )
+    department = serializers.IntegerField(required=False, allow_null=True)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=255)
+

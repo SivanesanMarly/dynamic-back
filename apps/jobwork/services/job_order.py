@@ -723,3 +723,234 @@ def release_reservations(order_id, user, reservation_ids=None):
     qs.update(is_released=True, released_at=timezone.now(), released_by=user)
     log(order, "reservation_released", f"Released {count} raw material reservation(s).", user)
     return order, count
+
+
+# ──────────────────── mid-way Internal <-> External migration ────────────────────
+@transaction.atomic
+def migrate_job_work_mode(
+    order_id,
+    user,
+    *,
+    target_mode,
+    migration_type="switch",
+    migrate_qty=None,
+    department_id=None,
+    reason="",
+):
+    """
+    Mid-way migration between Internal Job Work and External Job Work (both directions):
+    - migration_type="switch": switches this order in-place to target_mode; all completed
+      stages and history stay intact while remaining stages continue in the new mode.
+    - migration_type="split": splits off `migrate_qty` (e.g. half the remaining order) into
+      a linked new JobWorkOrder in `target_mode`. Already-completed stages are automatically
+      marked 'Already finished' on the new order so work resumes from the exact mid-way stage.
+    """
+    from apps.inventory.models import Department
+
+    order = _lock_order(order_id)
+    if order.is_closed:
+        raise ValidationError("A completed or cancelled job work order cannot be migrated.")
+
+    target_mode = (target_mode or "").strip().lower()
+    valid_modes = dict(O.JOB_WORK_MODE_CHOICES)
+    if target_mode not in valid_modes:
+        raise ValidationError({"target_mode": "Choose 'external' or 'internal' job work."})
+    if target_mode == order.job_work_mode:
+        raise ValidationError(
+            {"target_mode": f"This order is already in {valid_modes[target_mode]} mode."}
+        )
+
+    migration_type = (migration_type or "switch").strip().lower()
+    if migration_type not in ("switch", "split"):
+        raise ValidationError({"migration_type": "Choose 'switch' or 'split'."})
+
+    department = None
+    if target_mode == O.MODE_INTERNAL and department_id:
+        department = Department.objects.filter(
+            company=order.company, pk=department_id, is_deleted=False
+        ).first()
+        if not department:
+            raise ValidationError(
+                {"department": "Selected department was not found for this company."}
+            )
+
+    old_mode = order.job_work_mode
+    old_label = valid_modes[old_mode]
+    new_label = valid_modes[target_mode]
+    reason_clean = (reason or "").strip()[:255]
+    now = timezone.now()
+
+    if migration_type == "switch":
+        order.migrated_from_mode = old_mode
+        order.job_work_mode = target_mode
+        order.department = department if target_mode == O.MODE_INTERNAL else None
+        order.migrated_at = now
+        order.migrated_by = user
+        order.migration_reason = reason_clean
+        order.save(
+            update_fields=[
+                "migrated_from_mode", "job_work_mode", "department",
+                "migrated_at", "migrated_by", "migration_reason", "updated_at",
+            ]
+        )
+        dept_note = f" (Dept: {department.name})" if department else ""
+        reason_note = f" — Reason: {reason_clean}" if reason_clean else ""
+        log(
+            order,
+            "mode_migrated",
+            f"Migrated mid-way from {old_label} to {new_label}{dept_note}.{reason_note}",
+            user,
+        )
+        return order, None
+
+    # ---- split: migrate partial / half quantity into a linked order ----
+    qty_to_move = _dec(migrate_qty, "migrate_qty", positive=True)
+    old_qty = order.qty_for_job_work
+    if qty_to_move >= old_qty:
+        raise ValidationError(
+            {
+                "migrate_qty": (
+                    f"To move all {old_qty} {order.uom.code}, use 'Switch Entire Remaining Order'. "
+                    f"Split quantity must be less than {old_qty}."
+                )
+            }
+        )
+
+    stages = list(order.stages.select_related("category", "uom").order_by("sequence", "id"))
+    unfinished = [st for st in stages if not st.is_done]
+    if not unfinished:
+        raise ValidationError("All stages are already finished; nothing left to split-migrate.")
+
+    remaining_qty = (old_qty - qty_to_move).quantize(Decimal("0.0001"))
+    ratio_keep = remaining_qty / old_qty
+    ratio_move = qty_to_move / old_qty
+
+    # 1. Update original order's remaining quantity & unfinished stages
+    order.qty_for_job_work = remaining_qty
+    order.migrated_at = now
+    order.migrated_by = user
+    if reason_clean:
+        order.migration_reason = reason_clean
+    order.save(
+        update_fields=[
+            "qty_for_job_work", "migrated_at", "migrated_by",
+            "migration_reason", "updated_at",
+        ]
+    )
+
+    for st in unfinished:
+        if st.planned_qty is not None:
+            if st.uom_id == order.uom_id:
+                new_planned = st.planned_qty - qty_to_move
+            else:
+                new_planned = (st.planned_qty * ratio_keep).quantize(Decimal("0.0001"))
+            floor_qty = max(st.completed_qty or ZERO, Decimal("0.0001"))
+            st.planned_qty = max(new_planned, floor_qty)
+            st.save(update_fields=["planned_qty", "updated_at"])
+
+    # 2. Create linked child order in the target mode
+    child = JobWorkOrder.objects.create(
+        company=order.company,
+        job_work_mode=target_mode,
+        department=department if target_mode == O.MODE_INTERNAL else None,
+        sales_order=order.sales_order,
+        sales_order_item=order.sales_order_item,
+        product=order.product,
+        uom=order.uom,
+        ordered_qty=order.ordered_qty,
+        qty_from_stock=ZERO,
+        qty_for_job_work=qty_to_move,
+        stock_available_at_creation=order.stock_available_at_creation,
+        delivery_mode=order.delivery_mode,
+        order_date=timezone.localdate(),
+        due_date=order.due_date,
+        is_forced_order=order.is_forced_order,
+        force_reason=order.force_reason,
+        forced_by=order.forced_by,
+        forced_at=order.forced_at,
+        migrated_from_order=order,
+        migrated_from_mode=old_mode,
+        migrated_at=now,
+        migrated_by=user,
+        migration_reason=reason_clean,
+        remarks=order.remarks,
+        created_by=user,
+    )
+
+    # Keep the same allocated team members synced onto the migrated order
+    child.assigned_members.set(order.assigned_members.all())
+    child.warehouse_members.set(order.warehouse_members.all())
+    child.manager_members.set(order.manager_members.all())
+
+    # 3. Mirror stages onto child — completed stages carry over as 'Already finished'
+    for st in stages:
+        if st.status == S.STATUS_COMPLETED:
+            JobWorkStage.objects.create(
+                job_order=child,
+                category=st.category,
+                sequence=st.sequence,
+                status=S.STATUS_SKIPPED,
+                planned_qty=qty_to_move if st.uom_id == order.uom_id else st.planned_qty,
+                uom=st.uom,
+                start_date=st.start_date,
+                due_date=st.due_date,
+                skipped_by=user,
+                skipped_at=now,
+                skip_reason_type=S.SKIP_ALREADY_DONE,
+                skip_reason=f"Completed in {order.order_number} ({old_label}) before mid-way migration."[:255],
+            )
+        elif st.status == S.STATUS_SKIPPED:
+            JobWorkStage.objects.create(
+                job_order=child,
+                category=st.category,
+                sequence=st.sequence,
+                status=S.STATUS_SKIPPED,
+                planned_qty=qty_to_move if st.uom_id == order.uom_id else st.planned_qty,
+                uom=st.uom,
+                start_date=st.start_date,
+                due_date=st.due_date,
+                skipped_by=user,
+                skipped_at=now,
+                skip_reason_type=st.skip_reason_type or S.SKIP_NOT_REQUIRED,
+                skip_reason=st.skip_reason,
+            )
+        else:
+            if st.planned_qty is not None and st.uom_id != order.uom_id:
+                child_planned = max(
+                    (st.planned_qty * ratio_move).quantize(Decimal("0.0001")),
+                    Decimal("0.0001"),
+                )
+            else:
+                child_planned = qty_to_move
+            JobWorkStage.objects.create(
+                job_order=child,
+                category=st.category,
+                sequence=st.sequence,
+                status=S.STATUS_LOCKED,
+                planned_qty=child_planned,
+                uom=st.uom or order.uom,
+                start_date=st.start_date,
+                due_date=st.due_date,
+                notes=st.notes,
+            )
+
+    refresh_states(child)
+
+    dept_note = f" (Dept: {department.name})" if department else ""
+    reason_note = f" — Reason: {reason_clean}" if reason_clean else ""
+    log(
+        order,
+        "mode_migrated",
+        f"Split & migrated {qty_to_move} {order.uom.code} mid-way from {old_label} to {new_label} "
+        f"as {child.order_number}{dept_note} (remaining on this order: {remaining_qty} {order.uom.code}).{reason_note}",
+        user,
+    )
+    log(
+        child,
+        "mode_migrated",
+        f"Created via mid-way migration from {order.order_number} ({old_label} -> {new_label}{dept_note}) "
+        f"for {qty_to_move} {order.uom.code}.{reason_note}",
+        user,
+    )
+    return order, child
+

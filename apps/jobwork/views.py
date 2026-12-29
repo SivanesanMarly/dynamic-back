@@ -49,6 +49,7 @@ from .serializers import (
     JobWorkOrderSerializer,
     JobWorkOrderUpdateSerializer,
     JobWorkTypeSerializer,
+    MigrateJobWorkModeSerializer,
     OrderRoleStatusUpdateSerializer,
     ReasonSerializer,
     ReleaseReservationsSerializer,
@@ -213,11 +214,13 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
         "sales_order", "sales_order__customer", "product", "uom", "department",
         "created_by", "cancelled_by", "forced_by",
+        "migrated_from_order", "migrated_by",
         "warehouse_updated_by", "manager_updated_by",
     ).prefetch_related(
         "assigned_members",
         "warehouse_members",
         "manager_members",
+        "migrated_orders__uom",
         "stages__category",
         "stages__uom",
         "stages__assignments__worker",
@@ -251,6 +254,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
         "allocate_members": PERM_ORDER_EDIT,
+        "migrate_mode": PERM_ORDER_EDIT,
         "release_reservations": PERM_RESERVATION,
     }
 
@@ -357,6 +361,39 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             note=ser.validated_data.get("note", ""),
         )
         return self._respond(order.pk)
+
+    # ---- mid-way Internal <-> External migration ----------------------
+    @action(detail=True, methods=["post"], url_path="migrate-mode")
+    def migrate_mode(self, request, pk=None):
+        order = self.get_object()
+        ser = MigrateJobWorkModeSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        updated_order, child_order = svc.migrate_job_work_mode(
+            order.pk,
+            request.user,
+            target_mode=d["target_mode"],
+            migration_type=d.get("migration_type", "switch"),
+            migrate_qty=d.get("migrate_qty"),
+            department_id=d.get("department"),
+            reason=d.get("reason", ""),
+        )
+        base_qs = self.get_queryset().prefetch_related("logs__stage__category", "logs__performed_by")
+        ctx = self.get_serializer_context()
+        updated_data = JobWorkOrderDetailSerializer(base_qs.get(pk=updated_order.pk), context=ctx).data
+        child_data = (
+            JobWorkOrderDetailSerializer(base_qs.get(pk=child_order.pk), context=ctx).data
+            if child_order
+            else None
+        )
+        return Response(
+            {
+                "order": updated_data,
+                "migrated_order": child_data,
+                "migration_type": d.get("migration_type", "switch"),
+            },
+            status=http.HTTP_200_OK,
+        )
 
     # ---- stock check (request -> response) ---------------------------
     @action(detail=False, methods=["get"], url_path="stock-check")
