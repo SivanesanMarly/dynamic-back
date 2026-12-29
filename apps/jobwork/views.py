@@ -211,7 +211,7 @@ def _parse_ids(raw):
 
 class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
-        "sales_order", "sales_order__customer", "product", "uom",
+        "sales_order", "sales_order__customer", "product", "uom", "department",
         "created_by", "cancelled_by", "forced_by",
         "warehouse_updated_by", "manager_updated_by",
     ).prefetch_related(
@@ -230,10 +230,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     serializer_class = JobWorkOrderSerializer
     date_filter_field = "order_date"
     http_method_names = ["get", "post", "patch", "head", "options"]
-    filterset_fields = ["status", "sales_order", "product", "sales_order_item", "warehouse_status", "manager_status", "is_forced_order"]
+    filterset_fields = [
+        "status", "job_work_mode", "department",
+        "sales_order", "product", "sales_order_item",
+        "warehouse_status", "manager_status", "is_forced_order",
+    ]
     search_fields = [
         "order_number", "sales_order__order_number", "sales_order__customer_po_ref",
-        "sales_order__customer__name", "product__name", "product__product_code",
+        "sales_order__customer__name", "product__name", "product__product_code", "department__name",
     ]
     ordering_fields = ["order_date", "created_at", "order_number", "due_date", "status"]
 
@@ -296,6 +300,8 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             qty_from_stock=d.get("qty_from_stock", 0),
             qty_for_job_work=d["qty_for_job_work"],
             delivery_mode=d["delivery_mode"],
+            job_work_mode=d.get("job_work_mode", JobWorkOrder.MODE_EXTERNAL),
+            department_id=d.get("department"),
             order_date=d.get("order_date"),
             due_date=d.get("due_date"),
             remarks=d.get("remarks", ""),
@@ -622,12 +628,14 @@ class JobWorkDashboardView(CompanyScopedAPIView):
         company = self.get_company()
         date_from = request.query_params.get("date_from") or None
         date_to = request.query_params.get("date_to") or None
+        job_work_mode = request.query_params.get("job_work_mode") or None
         return Response(
             operations.get_dashboard_analytics(
                 company,
                 user=request.user,
                 date_from=date_from,
                 date_to=date_to,
+                job_work_mode=job_work_mode,
             )
         )
 
@@ -752,8 +760,13 @@ class JobWorkOperationsView(CompanyScopedAPIView):
         unbilled = request.query_params.get("unbilled")
         date_from = request.query_params.get("date_from")
         date_to = request.query_params.get("date_to")
+        job_work_mode = (request.query_params.get("job_work_mode") or "").strip().lower()
+        if job_work_mode not in (JobWorkOrder.MODE_EXTERNAL, JobWorkOrder.MODE_INTERNAL):
+            job_work_mode = ""
 
         if resource == "assignments":
+            if job_work_mode:
+                qs = qs.filter(stage__job_order__job_work_mode=job_work_mode)
             if order_id:
                 qs = qs.filter(stage__job_order_id=order_id)
             if stage_id:
@@ -767,6 +780,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             if date_to:
                 qs = qs.filter(assigned_date__lte=date_to)
         elif resource == "issues":
+            if job_work_mode:
+                qs = qs.filter(assignment__stage__job_order__job_work_mode=job_work_mode)
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
             if stage_id:
@@ -780,6 +795,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             if date_to:
                 qs = qs.filter(issue_date__lte=date_to)
         elif resource == "receipts":
+            if job_work_mode:
+                qs = qs.filter(assignment__stage__job_order__job_work_mode=job_work_mode)
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
             if stage_id:
@@ -799,6 +816,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             if date_to:
                 qs = qs.filter(receipt_date__lte=date_to)
         elif resource == "shortages":
+            if job_work_mode:
+                qs = qs.filter(assignment__stage__job_order__job_work_mode=job_work_mode)
             if order_id:
                 qs = qs.filter(assignment__stage__job_order_id=order_id)
             if worker_id:
@@ -812,6 +831,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             if date_to:
                 qs = qs.filter(shortage_date__lte=date_to)
         elif resource == "sheets":
+            if job_work_mode:
+                qs = qs.filter(stage__job_order__job_work_mode=job_work_mode)
             if order_id:
                 qs = qs.filter(stage__job_order_id=order_id)
             if stage_id:
@@ -821,6 +842,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             if date_to:
                 qs = qs.filter(sheet_date__lte=date_to)
         elif resource == "bills":
+            if job_work_mode:
+                qs = qs.filter(lines__assignment__stage__job_order__job_work_mode=job_work_mode).distinct()
             if worker_id:
                 qs = qs.filter(worker_id=worker_id)
             if status_filter:

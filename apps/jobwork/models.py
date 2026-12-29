@@ -265,6 +265,13 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         (DELIVERY_FULL, "Deliver everything together after job work"),
     )
 
+    MODE_EXTERNAL = "external"
+    MODE_INTERNAL = "internal"
+    JOB_WORK_MODE_CHOICES = (
+        (MODE_EXTERNAL, "External Job Work"),
+        (MODE_INTERNAL, "Internal Job Work"),
+    )
+
     WH_STATUS_PENDING = "pending"
     WH_STATUS_READY = "material_ready"
     WH_STATUS_DISPATCHED = "dispatched"
@@ -294,6 +301,21 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
     )
 
     order_number = models.CharField(max_length=30, blank=True)
+    job_work_mode = models.CharField(
+        max_length=12,
+        choices=JOB_WORK_MODE_CHOICES,
+        default=MODE_EXTERNAL,
+        db_index=True,
+        help_text="External = outside job worker/vendor; Internal = in-house factory department/floor.",
+    )
+    department = models.ForeignKey(
+        "inventory.Department",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="job_work_orders",
+        help_text="Optional internal factory department / floor for Internal Job Work.",
+    )
 
     sales_order = models.ForeignKey(
         "sales.SalesOrder", null=True, blank=True, on_delete=models.PROTECT, related_name="job_work_orders"
@@ -404,6 +426,7 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         ]
         indexes = [
             models.Index(fields=["company", "status"]),
+            models.Index(fields=["company", "job_work_mode"]),
             models.Index(fields=["company", "order_date"]),
             models.Index(fields=["company", "sales_order"]),
             models.Index(fields=["company", "warehouse_status"]),

@@ -828,7 +828,7 @@ def cancel_bill(company, bill_id, user, reason=""):
     return bill
 
 
-def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
+def get_dashboard_analytics(company, user=None, date_from=None, date_to=None, job_work_mode=None):
     """Comprehensive Job Work Control Tower KPIs, stage pipeline, daily trend charts, and worker/member scorecards."""
     from datetime import date, timedelta
     from ..permissions import is_company_admin
@@ -847,6 +847,9 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
 
     d_from = _parse_d(date_from)
     d_to = _parse_d(date_to)
+    mode_filter = (job_work_mode or "").strip().lower()
+    if mode_filter not in (JobWorkOrder.MODE_EXTERNAL, JobWorkOrder.MODE_INTERNAL):
+        mode_filter = None
 
     orders_qs = JobWorkOrder.objects.filter(company=company)
     is_admin = True if user is None else is_company_admin(user, company)
@@ -861,6 +864,15 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
         orders_qs = orders_qs.filter(order_date__gte=d_from)
     if d_to:
         orders_qs = orders_qs.filter(order_date__lte=d_to)
+
+    # Mode split across the full date/user scope so the top 2-option cards always show both counts
+    external_orders_count = orders_qs.filter(job_work_mode=JobWorkOrder.MODE_EXTERNAL).count()
+    internal_orders_count = orders_qs.filter(job_work_mode=JobWorkOrder.MODE_INTERNAL).count()
+
+    if mode_filter:
+        orders_qs = orders_qs.filter(job_work_mode=mode_filter)
+        mode_ids = list(orders_qs.values_list("id", flat=True))
+        allowed_order_ids = mode_ids
 
     order_counts = {
         row["status"]: row["c"] for row in orders_qs.values("status").annotate(c=Count("id"))
@@ -1147,10 +1159,13 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None):
 
     return {
         "is_admin_scope": is_admin,
+        "job_work_mode": mode_filter,
         "date_from": d_from.isoformat() if d_from else None,
         "date_to": d_to.isoformat() if d_to else None,
         "orders": {
             "total": sum(order_counts.values()),
+            "external": external_orders_count,
+            "internal": internal_orders_count,
             "pending": order_counts.get(JobWorkOrder.STATUS_PENDING, 0),
             "in_progress": order_counts.get(JobWorkOrder.STATUS_IN_PROGRESS, 0),
             "completed": order_counts.get(JobWorkOrder.STATUS_COMPLETED, 0),

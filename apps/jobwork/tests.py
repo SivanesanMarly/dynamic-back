@@ -1222,5 +1222,44 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(D(fi["lines"][0]["shortage_qty"]), D("15"))
         self.assertFalse(Stock.objects.filter(company=self.company, warehouse=self.wh1, product=self.raw_product, quantity__lt=0).exists())
 
+    def test_external_and_internal_job_work_modes(self):
+        from apps.inventory.models import Department
+
+        self.client.force_authenticate(self.admin)
+        dept = Department.objects.create(
+            company=self.company,
+            warehouse=self.wh1,
+            name="In-House Cutting Floor",
+            code="CUT-FL",
+        )
+        ext_o = self.create_order(qty_for_job_work="30", job_work_mode="external").json()
+        int_o = self.create_order(
+            qty_for_job_work="50", job_work_mode="internal", department=dept.id
+        ).json()
+
+        self.assertEqual(ext_o["job_work_mode"], "external")
+        self.assertEqual(ext_o["job_work_mode_display"], "External Job Work")
+        self.assertEqual(int_o["job_work_mode"], "internal")
+        self.assertEqual(int_o["job_work_mode_display"], "Internal Job Work")
+        self.assertEqual(int_o["department"], dept.id)
+        self.assertEqual(int_o["department_name"], "In-House Cutting Floor")
+
+        ext_list = self.client.get("/api/jobwork/orders/?job_work_mode=external", **self.H).json()["results"]
+        int_list = self.client.get("/api/jobwork/orders/?job_work_mode=internal", **self.H).json()["results"]
+        ext_ids = [o["id"] for o in ext_list]
+        self.assertIn(ext_o["id"], ext_ids)
+        self.assertNotIn(int_o["id"], ext_ids)
+        self.assertEqual([o["id"] for o in int_list], [int_o["id"]])
+
+        dash_all = self.client.get("/api/jobwork/dashboard/", **self.H).json()
+        self.assertEqual(dash_all["orders"]["external"], len(ext_ids))
+        self.assertEqual(dash_all["orders"]["internal"], 1)
+
+        dash_int = self.client.get("/api/jobwork/dashboard/?job_work_mode=internal", **self.H).json()
+        self.assertEqual(dash_int["orders"]["total"], 1)
+        self.assertEqual(dash_int["orders"]["external"], len(ext_ids))
+        self.assertEqual(dash_int["orders"]["internal"], 1)
+
+
 
 

@@ -115,14 +115,15 @@ def refresh_states(order):
 def create_job_order(
     company, user, *, sales_order_item_id=None, product_id=None, uom_id=None,
     qty_from_stock=0, qty_for_job_work=None,
-    delivery_mode=O.DELIVERY_PARTIAL, due_date=None, remarks="", stages=None,
+    delivery_mode=O.DELIVERY_PARTIAL, job_work_mode=O.MODE_EXTERNAL, department_id=None,
+    due_date=None, remarks="", stages=None,
     order_date=None, assigned_member_ids=None,
     warehouse_member_ids=None, manager_member_ids=None,
     force_order=False, force_reason="",
 ):
     from django.contrib.auth import get_user_model
     from django.db.models import Sum
-    from apps.inventory.models import Stock
+    from apps.inventory.models import Department, Stock
     from apps.product.models import Product
     from ..permissions import is_company_admin
 
@@ -132,6 +133,16 @@ def create_job_order(
 
     if force_order and not is_admin:
         raise ValidationError({"force_order": "Only an admin or super admin can force-place an order."})
+
+    job_work_mode = (job_work_mode or O.MODE_EXTERNAL).strip().lower()
+    if job_work_mode not in dict(O.JOB_WORK_MODE_CHOICES):
+        raise ValidationError({"job_work_mode": "Choose 'external' or 'internal' job work."})
+
+    department = None
+    if department_id:
+        department = Department.objects.filter(company=company, pk=department_id, is_deleted=False).first()
+        if not department:
+            raise ValidationError({"department": "Selected department was not found for this company."})
 
     so = None
     item = None
@@ -237,6 +248,8 @@ def create_job_order(
     # ---- save ---------------------------------------------------------
     order = JobWorkOrder.objects.create(
         company=company,
+        job_work_mode=job_work_mode,
+        department=department,
         sales_order=so,
         sales_order_item=item,
         product=product,

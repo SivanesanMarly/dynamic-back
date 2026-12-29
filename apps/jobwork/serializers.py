@@ -37,6 +37,7 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
     order_uom_id = serializers.IntegerField(source="stage.job_order.uom_id", read_only=True)
     order_uom_code = serializers.CharField(source="stage.job_order.uom.code", read_only=True)
     customer_name = serializers.SerializerMethodField()
+    job_work_mode = serializers.CharField(source="stage.job_order.job_work_mode", read_only=True)
     is_forced_order = serializers.BooleanField(source="stage.job_order.is_forced_order", read_only=True)
     received_qty = serializers.SerializerMethodField()
     pending_qty = serializers.SerializerMethodField()
@@ -48,7 +49,7 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
         model = JobWorkAssignment
         fields = [
             "id", "stage", "stage_name", "stage_status",
-            "order_id", "order_number", "customer_name", "is_forced_order",
+            "order_id", "order_number", "customer_name", "job_work_mode", "is_forced_order",
             "product_id", "product_name", "product_code",
             "order_uom_id", "order_uom_code",
             "worker", "worker_name", "worker_code", "worker_phone",
@@ -712,6 +713,8 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     product_code = serializers.CharField(source="product.product_code", read_only=True)
     uom_code = serializers.CharField(source="uom.code", read_only=True)
+    job_work_mode_display = serializers.CharField(source="get_job_work_mode_display", read_only=True)
+    department_name = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     delivery_mode_display = serializers.CharField(source="get_delivery_mode_display", read_only=True)
     warehouse_status_display = serializers.CharField(source="get_warehouse_status_display", read_only=True)
@@ -737,6 +740,8 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
         model = JobWorkOrder
         fields = [
             "id", "order_number",
+            "job_work_mode", "job_work_mode_display",
+            "department", "department_name",
             "sales_order", "sales_order_number", "sales_order_status",
             "customer_name", "customer_po_ref",
             "sales_order_item", "product", "product_name", "product_code",
@@ -759,6 +764,9 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "cancelled_by_name", "cancelled_at", "cancel_reason",
         ]
         read_only_fields = fields
+
+    def get_department_name(self, obj):
+        return obj.department.name if obj.department_id else None
 
     def get_sales_order_number(self, obj):
         return obj.sales_order.order_number if obj.sales_order_id else None
@@ -902,6 +910,12 @@ class StageInputSerializer(serializers.Serializer):
 
 
 class JobWorkOrderCreateSerializer(serializers.Serializer):
+    job_work_mode = serializers.ChoiceField(
+        choices=[c[0] for c in JobWorkOrder.JOB_WORK_MODE_CHOICES],
+        required=False,
+        default=JobWorkOrder.MODE_EXTERNAL,
+    )
+    department = serializers.IntegerField(required=False, allow_null=True)
     sales_order_item = serializers.IntegerField(required=False, allow_null=True)
     product = serializers.IntegerField(required=False, allow_null=True)
     uom = serializers.IntegerField(required=False, allow_null=True)
