@@ -46,12 +46,57 @@ def is_company_admin(user, company):
     return user.roles.filter(company=company, name__iexact="admin").exists()
 
 
+def get_user_allocation_roles(user, company):
+    """
+    Returns whether a logged-in user has been allocated by Admin to any active
+    JobWorkOrder in `company`, and in which role(s) (warehouse vs manager).
+    """
+    if not (user and user.is_authenticated) or company is None:
+        return {
+            "is_warehouse_member": False,
+            "is_manager_member": False,
+            "is_allocated": False,
+            "allocated_order_count": 0,
+        }
+    from django.db.models import Q
+    from .models import JobWorkOrder
+
+    base_qs = JobWorkOrder.objects.filter(company=company, is_deleted=False)
+    is_wh = base_qs.filter(warehouse_members=user).exists()
+    is_mgr = base_qs.filter(manager_members=user).exists()
+    allocated_count = (
+        base_qs.filter(
+            Q(assigned_members=user) | Q(warehouse_members=user) | Q(manager_members=user)
+        )
+        .distinct()
+        .count()
+    )
+    return {
+        "is_warehouse_member": is_wh,
+        "is_manager_member": is_mgr,
+        "is_allocated": allocated_count > 0,
+        "allocated_order_count": allocated_count,
+    }
+
+
 def has_jobwork_permission(user, company, code):
     if is_company_admin(user, company):
         return True
     if company is None:
         return False
-    return bool(user.has_permission(code, company))
+    if bool(user.has_permission(code, company)):
+        return True
+
+    # If Admin explicitly allocated this user (Warehouse / Manager) to one or more
+    # Job Work Orders in this company, automatically allow viewing and updating
+    # their allocated orders & operations (queryset scoping still enforces strict isolation).
+    if code in (PERM_VIEW, PERM_ORDER_EDIT, PERM_STAGE_CONFIRM):
+        alloc = get_user_allocation_roles(user, company)
+        if alloc["is_allocated"] and code in (PERM_VIEW, PERM_ORDER_EDIT):
+            return True
+        if alloc["is_manager_member"] and code == PERM_STAGE_CONFIRM:
+            return True
+    return False
 
 
 class JobWorkPermission(BasePermission):

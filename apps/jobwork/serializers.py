@@ -36,7 +36,9 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
     product_code = serializers.CharField(source="stage.job_order.product.product_code", read_only=True)
     order_uom_id = serializers.IntegerField(source="stage.job_order.uom_id", read_only=True)
     order_uom_code = serializers.CharField(source="stage.job_order.uom.code", read_only=True)
-    customer_name = serializers.CharField(source="stage.job_order.sales_order.customer.name", read_only=True)
+    customer_name = serializers.SerializerMethodField()
+    job_work_mode = serializers.CharField(source="stage.job_order.job_work_mode", read_only=True)
+    is_forced_order = serializers.BooleanField(source="stage.job_order.is_forced_order", read_only=True)
     received_qty = serializers.SerializerMethodField()
     pending_qty = serializers.SerializerMethodField()
     issues_count = serializers.SerializerMethodField()
@@ -47,7 +49,7 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
         model = JobWorkAssignment
         fields = [
             "id", "stage", "stage_name", "stage_status",
-            "order_id", "order_number", "customer_name",
+            "order_id", "order_number", "customer_name", "job_work_mode", "is_forced_order",
             "product_id", "product_name", "product_code",
             "order_uom_id", "order_uom_code",
             "worker", "worker_name", "worker_code", "worker_phone",
@@ -59,6 +61,10 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
             "created_at", "updated_at",
         ]
         read_only_fields = fields
+
+    def get_customer_name(self, obj):
+        so = obj.stage.job_order.sales_order
+        return so.customer.name if so and so.customer_id else "Direct / Force Order"
 
     def _received(self, obj):
         if hasattr(obj, "_prefetched_objects_cache") and "receipts" in obj._prefetched_objects_cache:
@@ -104,10 +110,11 @@ class JobWorkIssueSerializer(serializers.ModelSerializer):
     stage_name = serializers.CharField(source="assignment.stage.category.name", read_only=True)
     order_id = serializers.IntegerField(source="assignment.stage.job_order_id", read_only=True)
     order_number = serializers.CharField(source="assignment.stage.job_order.order_number", read_only=True)
-    sales_order_number = serializers.CharField(source="assignment.stage.job_order.sales_order.order_number", read_only=True)
+    sales_order_number = serializers.SerializerMethodField()
     product_name = serializers.CharField(source="assignment.stage.job_order.product.name", read_only=True)
     delivery_challan_number = serializers.CharField(source="delivery_challan.dc_number", read_only=True, default=None)
     posted_by_name = serializers.SerializerMethodField()
+    forced_by_name = serializers.SerializerMethodField()
     lines = serializers.SerializerMethodField()
 
     class Meta:
@@ -122,13 +129,21 @@ class JobWorkIssueSerializer(serializers.ModelSerializer):
             "issue_date", "expected_return_date", "status",
             "transport_name", "lr_number", "vehicle_number", "driver_name",
             "delivery_challan", "delivery_challan_number",
+            "is_forced", "force_reason", "forced_by_name",
             "remarks", "posted_by_name", "posted_at", "lines",
             "created_at",
         ]
         read_only_fields = fields
 
+    def get_sales_order_number(self, obj):
+        so = obj.assignment.stage.job_order.sales_order
+        return so.order_number if so else None
+
     def get_posted_by_name(self, obj):
         return _op_user_name(obj.posted_by)
+
+    def get_forced_by_name(self, obj):
+        return _op_user_name(obj.forced_by)
 
     def get_lines(self, obj):
         return [
@@ -140,6 +155,7 @@ class JobWorkIssueSerializer(serializers.ModelSerializer):
                 "uom": line.uom_id,
                 "uom_code": line.uom.code,
                 "qty": line.qty,
+                "shortage_qty": line.shortage_qty,
                 "rolls_issued": line.rolls_issued,
                 "pullers_issued": line.pullers_issued,
                 "deduction_rate": line.deduction_rate,
@@ -253,8 +269,8 @@ class JobWorkJobSheetSerializer(serializers.ModelSerializer):
     stage_uom_code = serializers.CharField(source="stage.uom.code", read_only=True, default="")
     order_id = serializers.IntegerField(source="stage.job_order_id", read_only=True)
     order_number = serializers.CharField(source="stage.job_order.order_number", read_only=True)
-    sales_order_number = serializers.CharField(source="stage.job_order.sales_order.order_number", read_only=True)
-    customer_name = serializers.CharField(source="stage.job_order.sales_order.customer.name", read_only=True)
+    sales_order_number = serializers.SerializerMethodField()
+    customer_name = serializers.SerializerMethodField()
     product_name = serializers.CharField(source="stage.job_order.product.name", read_only=True)
     product_code = serializers.CharField(source="stage.job_order.product.product_code", read_only=True)
     zip_end_type_display = serializers.CharField(source="get_zip_end_type_display", read_only=True)
@@ -274,6 +290,14 @@ class JobWorkJobSheetSerializer(serializers.ModelSerializer):
             "generated_by", "generated_by_name", "generated_at", "lines",
         ]
         read_only_fields = fields
+
+    def get_sales_order_number(self, obj):
+        so = obj.stage.job_order.sales_order
+        return so.order_number if so else None
+
+    def get_customer_name(self, obj):
+        so = obj.stage.job_order.sales_order
+        return so.customer.name if so and so.customer_id else "Direct / Force Order"
 
     def get_generated_by_name(self, obj):
         return _op_user_name(obj.generated_by)
@@ -682,21 +706,33 @@ class JobWorkLogSerializer(serializers.ModelSerializer):
 
 
 class JobWorkOrderSerializer(serializers.ModelSerializer):
-    sales_order_number = serializers.CharField(source="sales_order.order_number", read_only=True)
-    sales_order_status = serializers.CharField(source="sales_order.status", read_only=True)
-    customer_name = serializers.CharField(source="sales_order.customer.name", read_only=True)
-    customer_po_ref = serializers.CharField(source="sales_order.customer_po_ref", read_only=True)
+    sales_order_number = serializers.SerializerMethodField()
+    sales_order_status = serializers.SerializerMethodField()
+    customer_name = serializers.SerializerMethodField()
+    customer_po_ref = serializers.SerializerMethodField()
     product_name = serializers.CharField(source="product.name", read_only=True)
     product_code = serializers.CharField(source="product.product_code", read_only=True)
     uom_code = serializers.CharField(source="uom.code", read_only=True)
+    job_work_mode_display = serializers.CharField(source="get_job_work_mode_display", read_only=True)
+    department_name = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     delivery_mode_display = serializers.CharField(source="get_delivery_mode_display", read_only=True)
+    warehouse_status_display = serializers.CharField(source="get_warehouse_status_display", read_only=True)
+    manager_status_display = serializers.CharField(source="get_manager_status_display", read_only=True)
     stages = JobWorkStageSerializer(many=True, read_only=True)
     total_stages = serializers.SerializerMethodField()
     done_stages = serializers.SerializerMethodField()
     current_stage = serializers.SerializerMethodField()
     assigned_members = serializers.SerializerMethodField()
     assigned_members_detail = serializers.SerializerMethodField()
+    warehouse_members = serializers.SerializerMethodField()
+    warehouse_members_detail = serializers.SerializerMethodField()
+    manager_members = serializers.SerializerMethodField()
+    manager_members_detail = serializers.SerializerMethodField()
+    my_allocation_roles = serializers.SerializerMethodField()
+    warehouse_updated_by_name = serializers.SerializerMethodField()
+    manager_updated_by_name = serializers.SerializerMethodField()
+    forced_by_name = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
     cancelled_by_name = serializers.SerializerMethodField()
 
@@ -704,6 +740,8 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
         model = JobWorkOrder
         fields = [
             "id", "order_number",
+            "job_work_mode", "job_work_mode_display",
+            "department", "department_name",
             "sales_order", "sales_order_number", "sales_order_status",
             "customer_name", "customer_po_ref",
             "sales_order_item", "product", "product_name", "product_code",
@@ -713,11 +751,36 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "delivery_mode", "delivery_mode_display",
             "order_date", "due_date", "status", "status_display", "remarks",
             "assigned_members", "assigned_members_detail",
+            "warehouse_members", "warehouse_members_detail",
+            "manager_members", "manager_members_detail",
+            "warehouse_status", "warehouse_status_display", "warehouse_status_note",
+            "warehouse_updated_by_name", "warehouse_updated_at",
+            "manager_status", "manager_status_display", "manager_status_note",
+            "manager_updated_by_name", "manager_updated_at",
+            "is_forced_order", "force_reason", "forced_by_name", "forced_at",
+            "my_allocation_roles",
             "stages", "total_stages", "done_stages", "current_stage",
             "created_by_name", "created_at", "updated_at",
             "cancelled_by_name", "cancelled_at", "cancel_reason",
         ]
         read_only_fields = fields
+
+    def get_department_name(self, obj):
+        return obj.department.name if obj.department_id else None
+
+    def get_sales_order_number(self, obj):
+        return obj.sales_order.order_number if obj.sales_order_id else None
+
+    def get_sales_order_status(self, obj):
+        return obj.sales_order.status if obj.sales_order_id else None
+
+    def get_customer_name(self, obj):
+        if obj.sales_order_id and obj.sales_order.customer_id:
+            return obj.sales_order.customer.name
+        return "Direct / Force Order"
+
+    def get_customer_po_ref(self, obj):
+        return obj.sales_order.customer_po_ref if obj.sales_order_id else ""
 
     def _stages(self, obj):
         # uses the prefetch cache when the view has prefetched stages
@@ -735,10 +798,7 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
                 return s.category.name
         return None
 
-    def get_assigned_members(self, obj):
-        return [u.id for u in obj.assigned_members.all()]
-
-    def get_assigned_members_detail(self, obj):
+    def _serialize_users(self, users):
         return [
             {
                 "id": u.id,
@@ -746,8 +806,53 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
                 "name": u.get_full_name() or u.username,
                 "email": u.email,
             }
-            for u in obj.assigned_members.all()
+            for u in users
         ]
+
+    def get_assigned_members(self, obj):
+        return [u.id for u in obj.assigned_members.all()]
+
+    def get_assigned_members_detail(self, obj):
+        return self._serialize_users(obj.assigned_members.all())
+
+    def get_warehouse_members(self, obj):
+        return [u.id for u in obj.warehouse_members.all()]
+
+    def get_warehouse_members_detail(self, obj):
+        return self._serialize_users(obj.warehouse_members.all())
+
+    def get_manager_members(self, obj):
+        return [u.id for u in obj.manager_members.all()]
+
+    def get_manager_members_detail(self, obj):
+        return self._serialize_users(obj.manager_members.all())
+
+    def get_my_allocation_roles(self, obj):
+        request = self.context.get("request")
+        if not request or not getattr(request, "user", None) or not request.user.is_authenticated:
+            return []
+        from .permissions import is_company_admin
+
+        user = request.user
+        roles = []
+        if is_company_admin(user, getattr(request, "company", None) or obj.company):
+            roles.append("admin")
+        if any(u.id == user.id for u in obj.warehouse_members.all()):
+            roles.append("warehouse")
+        if any(u.id == user.id for u in obj.manager_members.all()):
+            roles.append("manager")
+        if not roles and any(u.id == user.id for u in obj.assigned_members.all()):
+            roles.append("member")
+        return roles
+
+    def get_warehouse_updated_by_name(self, obj):
+        return _user_name(obj.warehouse_updated_by)
+
+    def get_manager_updated_by_name(self, obj):
+        return _user_name(obj.manager_updated_by)
+
+    def get_forced_by_name(self, obj):
+        return _user_name(obj.forced_by)
 
     def get_created_by_name(self, obj):
         return _user_name(obj.created_by)
@@ -805,7 +910,15 @@ class StageInputSerializer(serializers.Serializer):
 
 
 class JobWorkOrderCreateSerializer(serializers.Serializer):
-    sales_order_item = serializers.IntegerField()
+    job_work_mode = serializers.ChoiceField(
+        choices=[c[0] for c in JobWorkOrder.JOB_WORK_MODE_CHOICES],
+        required=False,
+        default=JobWorkOrder.MODE_EXTERNAL,
+    )
+    department = serializers.IntegerField(required=False, allow_null=True)
+    sales_order_item = serializers.IntegerField(required=False, allow_null=True)
+    product = serializers.IntegerField(required=False, allow_null=True)
+    uom = serializers.IntegerField(required=False, allow_null=True)
     qty_from_stock = serializers.DecimalField(
         max_digits=15, decimal_places=4, required=False, default=0
     )
@@ -820,6 +933,14 @@ class JobWorkOrderCreateSerializer(serializers.Serializer):
     assigned_members = serializers.ListField(
         child=serializers.IntegerField(), required=False
     )
+    warehouse_members = serializers.ListField(
+        child=serializers.IntegerField(), required=False
+    )
+    manager_members = serializers.ListField(
+        child=serializers.IntegerField(), required=False
+    )
+    force_order = serializers.BooleanField(required=False, default=False)
+    force_reason = serializers.CharField(required=False, allow_blank=True, max_length=255)
     stages = StageInputSerializer(many=True, required=False)
 
 
@@ -836,8 +957,20 @@ class JobWorkOrderUpdateSerializer(serializers.Serializer):
 
 class AllocateMembersSerializer(serializers.Serializer):
     member_ids = serializers.ListField(
-        child=serializers.IntegerField(), required=True
+        child=serializers.IntegerField(), required=False
     )
+    warehouse_member_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False
+    )
+    manager_member_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False
+    )
+
+
+class OrderRoleStatusUpdateSerializer(serializers.Serializer):
+    scope = serializers.ChoiceField(choices=["warehouse", "manager"], required=False, allow_blank=True)
+    status = serializers.CharField(max_length=30)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=255)
 
 
 class StageUpdateSerializer(serializers.Serializer):

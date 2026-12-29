@@ -1045,4 +1045,221 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(dash_filtered["date_to"], "2026-12-10")
         self.assertTrue(any(d["date"] == "2026-12-01" and d["orders"] == 1 for d in dash_filtered["daily_trend"]))
 
+    def test_warehouse_and_manager_individual_login_and_status_updates(self):
+        # Plain company users with NO manually assigned jobwork permissions
+        wh_user = self.user_with()
+        mgr_user = self.user_with()
+        other_user = self.user_with()
+
+        # Admin creates two orders, allocating order 1 to wh_user (Warehouse) and mgr_user (Manager)
+        o1 = self.create_order(
+            qty_for_job_work="40",
+            warehouse_members=[wh_user.id],
+            manager_members=[mgr_user.id],
+        ).json()
+        o2 = self.create_order(qty_for_job_work="60").json()
+
+        self.assertEqual(o1["warehouse_members"], [wh_user.id])
+        self.assertEqual(o1["manager_members"], [mgr_user.id])
+        self.assertEqual(set(o1["assigned_members"]), {wh_user.id, mgr_user.id})
+
+        # Warehouse user automatically receives scoped jobwork permissions on login
+        self.assertIn("jobwork.view", wh_user.get_all_permissions(self.company))
+        self.assertIn("jobwork.order.edit", wh_user.get_all_permissions(self.company))
+        self.assertNotIn("jobwork.stage.confirm", wh_user.get_all_permissions(self.company))
+
+        # Manager user automatically receives stage confirm permission too
+        self.assertIn("jobwork.stage.confirm", mgr_user.get_all_permissions(self.company))
+
+        # Warehouse login sees ONLY order 1, can update warehouse status, CANNOT update manager status
+        self.client.force_authenticate(wh_user)
+        wh_status_info = self.client.get("/api/jobwork/status/", **self.H).json()
+        self.assertTrue(wh_status_info["allocation_roles"]["is_warehouse_member"])
+        self.assertEqual(wh_status_info["allocation_roles"]["allocated_order_count"], 1)
+
+        wh_orders = self.client.get("/api/jobwork/orders/", **self.H).json()["results"]
+        self.assertEqual([o["id"] for o in wh_orders], [o1["id"]])
+        self.assertEqual(wh_orders[0]["my_allocation_roles"], ["warehouse"])
+
+        upd_wh = self.post(
+            f"/api/jobwork/orders/{o1['id']}/update-status/",
+            {"scope": "warehouse", "status": "material_ready", "note": "Tape rolls staged in Bay 2"},
+        )
+        self.assertEqual(upd_wh.status_code, 200, upd_wh.json())
+        self.assertEqual(upd_wh.json()["warehouse_status"], "material_ready")
+        self.assertEqual(upd_wh.json()["warehouse_status_note"], "Tape rolls staged in Bay 2")
+        self.assertEqual(upd_wh.json()["status"], "in_progress")
+
+        # Warehouse user blocked from updating Manager status
+        bad_mgr = self.post(
+            f"/api/jobwork/orders/{o1['id']}/update-status/",
+            {"scope": "manager", "status": "in_progress"},
+        )
+        self.assertEqual(bad_mgr.status_code, 400)
+
+        # Warehouse user cannot access unallocated order 2
+        self.assertEqual(self.client.get(f"/api/jobwork/orders/{o2['id']}/", **self.H).status_code, 404)
+
+        # Manager login sees ONLY order 1, can update manager status, CANNOT update warehouse status
+        self.client.force_authenticate(mgr_user)
+        mgr_orders = self.client.get("/api/jobwork/orders/", **self.H).json()["results"]
+        self.assertEqual([o["id"] for o in mgr_orders], [o1["id"]])
+        self.assertEqual(mgr_orders[0]["my_allocation_roles"], ["manager"])
+
+        upd_mgr = self.post(
+            f"/api/jobwork/orders/{o1['id']}/update-status/",
+            {"scope": "manager", "status": "qc_pending", "note": "Weaving finished, awaiting QC"},
+        )
+        self.assertEqual(upd_mgr.status_code, 200, upd_mgr.json())
+        self.assertEqual(upd_mgr.json()["manager_status"], "qc_pending")
+        self.assertEqual(upd_mgr.json()["manager_status_note"], "Weaving finished, awaiting QC")
+
+        bad_wh = self.post(
+            f"/api/jobwork/orders/{o1['id']}/update-status/",
+            {"scope": "warehouse", "status": "dispatched"},
+        )
+        self.assertEqual(bad_wh.status_code, 400)
+
+        # Unallocated user is denied access completely
+        self.client.force_authenticate(other_user)
+        self.assertEqual(self.client.get("/api/jobwork/orders/", **self.H).status_code, 403)
+
+    def test_admin_force_place_order_and_force_issue_without_stock(self):
+        # Direct Force Place Order when product has 0 stock and no Sales Order
+        self.client.force_authenticate(self.admin)
+        wh_user = self.user_with()
+        forced = self.post(
+            "/api/jobwork/orders/",
+            {
+                "product": self.product.id,
+                "uom": self.uom.id,
+                "qty_for_job_work": "250",
+                "delivery_mode": "full",
+                "force_order": True,
+                "force_reason": "Urgent buyer commitment — stock unavailable, procure in parallel",
+                "warehouse_members": [wh_user.id],
+            },
+        )
+        self.assertEqual(forced.status_code, 201, forced.json())
+        fd = forced.json()
+        self.assertTrue(fd["is_forced_order"])
+        self.assertIsNone(fd["sales_order"])
+        self.assertEqual(fd["customer_name"], "Direct / Force Order")
+        self.assertEqual(fd["force_reason"], "Urgent buyer commitment — stock unavailable, procure in parallel")
+
+        # Non-admin cannot force-place an order
+        non_admin = self.user_with("jobwork.view", "jobwork.order.create")
+        self.client.force_authenticate(non_admin)
+        denied_order = self.post(
+            "/api/jobwork/orders/",
+            {
+                "product": self.product.id,
+                "uom": self.uom.id,
+                "qty_for_job_work": "10",
+                "force_order": True,
+                "force_reason": "Try bypass",
+            },
+        )
+        self.assertEqual(denied_order.status_code, 400)
+
+        # Assign worker on forced order, then test Force Issue when warehouse has 0 stock
+        self.client.force_authenticate(self.admin)
+        stage_id = self.stage(fd, "WEAVING")["id"]
+        assign_res = self.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "100",
+            },
+        ).json()
+
+        # Clear warehouse stock of raw_product to 0 so normal issue fails
+        Stock.objects.filter(company=self.company, warehouse=self.wh1, product=self.raw_product).delete()
+
+        # Normal issue must fail with insufficient stock
+        normal_issue = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": assign_res["id"],
+                "warehouse": self.wh1.id,
+                "lines": [{"product": self.raw_product.id, "uom": self.roll_uom.id, "qty": "15"}],
+            },
+        )
+        self.assertEqual(normal_issue.status_code, 400)
+
+        # Non-admin cannot force issue
+        self.client.force_authenticate(wh_user)
+        denied_issue = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": assign_res["id"],
+                "warehouse": self.wh1.id,
+                "force_issue": True,
+                "force_reason": "Not admin",
+                "lines": [{"product": self.raw_product.id, "uom": self.roll_uom.id, "qty": "15"}],
+            },
+        )
+        self.assertEqual(denied_issue.status_code, 400)
+
+        # Admin force-issue succeeds, records exact shortage_qty=15, does not corrupt stock negative
+        self.client.force_authenticate(self.admin)
+        forced_issue = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": assign_res["id"],
+                "warehouse": self.wh1.id,
+                "force_issue": True,
+                "force_reason": "Material arriving today afternoon",
+                "lines": [{"product": self.raw_product.id, "uom": self.roll_uom.id, "qty": "15"}],
+            },
+        )
+        self.assertEqual(forced_issue.status_code, 201, forced_issue.json())
+        fi = forced_issue.json()
+        self.assertTrue(fi["is_forced"])
+        self.assertEqual(fi["force_reason"], "Material arriving today afternoon")
+        self.assertEqual(D(fi["lines"][0]["shortage_qty"]), D("15"))
+        self.assertFalse(Stock.objects.filter(company=self.company, warehouse=self.wh1, product=self.raw_product, quantity__lt=0).exists())
+
+    def test_external_and_internal_job_work_modes(self):
+        from apps.inventory.models import Department
+
+        self.client.force_authenticate(self.admin)
+        dept = Department.objects.create(
+            company=self.company,
+            warehouse=self.wh1,
+            name="In-House Cutting Floor",
+            code="CUT-FL",
+        )
+        ext_o = self.create_order(qty_for_job_work="30", job_work_mode="external").json()
+        int_o = self.create_order(
+            qty_for_job_work="50", job_work_mode="internal", department=dept.id
+        ).json()
+
+        self.assertEqual(ext_o["job_work_mode"], "external")
+        self.assertEqual(ext_o["job_work_mode_display"], "External Job Work")
+        self.assertEqual(int_o["job_work_mode"], "internal")
+        self.assertEqual(int_o["job_work_mode_display"], "Internal Job Work")
+        self.assertEqual(int_o["department"], dept.id)
+        self.assertEqual(int_o["department_name"], "In-House Cutting Floor")
+
+        ext_list = self.client.get("/api/jobwork/orders/?job_work_mode=external", **self.H).json()["results"]
+        int_list = self.client.get("/api/jobwork/orders/?job_work_mode=internal", **self.H).json()["results"]
+        ext_ids = [o["id"] for o in ext_list]
+        self.assertIn(ext_o["id"], ext_ids)
+        self.assertNotIn(int_o["id"], ext_ids)
+        self.assertEqual([o["id"] for o in int_list], [int_o["id"]])
+
+        dash_all = self.client.get("/api/jobwork/dashboard/", **self.H).json()
+        self.assertEqual(dash_all["orders"]["external"], len(ext_ids))
+        self.assertEqual(dash_all["orders"]["internal"], 1)
+
+        dash_int = self.client.get("/api/jobwork/dashboard/?job_work_mode=internal", **self.H).json()
+        self.assertEqual(dash_int["orders"]["total"], 1)
+        self.assertEqual(dash_int["orders"]["external"], len(ext_ids))
+        self.assertEqual(dash_int["orders"]["internal"], 1)
+
+
+
 
