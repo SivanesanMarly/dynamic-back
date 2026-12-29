@@ -805,11 +805,13 @@ class JobWorkJobSheetLine(models.Model):
 class JobWorkBill(CompanyAwareModel, BaseModel):
     STATUS_DRAFT = "draft"
     STATUS_APPROVED = "approved"
+    STATUS_PARTIALLY_PAID = "partially_paid"
     STATUS_PAID = "paid"
     STATUS_CANCELLED = "cancelled"
     STATUS_CHOICES = (
         (STATUS_DRAFT, "Draft"),
         (STATUS_APPROVED, "Approved"),
+        (STATUS_PARTIALLY_PAID, "Partially Paid"),
         (STATUS_PAID, "Paid"),
         (STATUS_CANCELLED, "Cancelled"),
     )
@@ -824,7 +826,13 @@ class JobWorkBill(CompanyAwareModel, BaseModel):
     tds_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     tds_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     payable_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
-    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
+    paid_amount = models.DecimalField(
+        max_digits=15,
+        decimal_places=4,
+        default=Decimal("0"),
+        help_text="Cumulative paid + TDS settled across multi-term payments on this bill.",
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -857,6 +865,10 @@ class JobWorkBill(CompanyAwareModel, BaseModel):
         db_table = "jobwork_bills"
         ordering = ["-bill_date", "-id"]
 
+    @property
+    def balance_amount(self):
+        return max(Decimal("0"), (self.payable_amount or Decimal("0")) - (self.paid_amount or Decimal("0")))
+
     def save(self, *args, **kwargs):
         if not self.bill_number and self.company_id:
             self.bill_number = _next_code(JobWorkBill, self.company, "JWB", field="bill_number")
@@ -881,4 +893,134 @@ class JobWorkBillLine(models.Model):
 
     def __str__(self):
         return f"Bill line {self.pk}"
+
+
+# ─────────────────────────────────────────────────────────────
+# Multi-Term Payment Schedule & Payment Ledger for Work Orders
+# ─────────────────────────────────────────────────────────────
+class JobWorkPaymentTerm(CompanyAwareModel, BaseModel):
+    """Planned multi-term payment milestone on a Job Work Order (e.g., 30% Advance / 40% Mid / 30% Final)."""
+
+    STATUS_PENDING = "pending"
+    STATUS_PARTIAL = "partial"
+    STATUS_PAID = "paid"
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending"),
+        (STATUS_PARTIAL, "Partially Paid"),
+        (STATUS_PAID, "Paid"),
+    )
+
+    job_order = models.ForeignKey(
+        JobWorkOrder, on_delete=models.CASCADE, related_name="payment_terms"
+    )
+    worker = models.ForeignKey(
+        JobWorker, null=True, blank=True, on_delete=models.SET_NULL, related_name="payment_terms"
+    )
+    sequence = models.PositiveSmallIntegerField(default=1)
+    term_label = models.CharField(max_length=120)
+    percentage = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    planned_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    paid_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    due_date = models.DateField(null=True, blank=True, db_index=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True)
+    notes = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = "jobwork_payment_terms"
+        ordering = ["sequence", "id"]
+        indexes = [
+            models.Index(fields=["company", "job_order"]),
+            models.Index(fields=["company", "status"]),
+        ]
+
+    @property
+    def balance_amount(self):
+        return max(Decimal("0"), (self.planned_amount or Decimal("0")) - (self.paid_amount or Decimal("0")))
+
+    def __str__(self):
+        return f"{self.job_order.order_number} · {self.term_label}"
+
+
+class JobWorkPayment(CompanyAwareModel, BaseModel):
+    """
+    Individual payment release (Advance, Term/Installment, or Final Settlement)
+    linked to a Job Work Order and/or an approved Worker Bill.
+    """
+
+    TYPE_ADVANCE = "advance"
+    TYPE_INSTALLMENT = "installment"
+    TYPE_FINAL = "final"
+    TYPE_CHOICES = (
+        (TYPE_ADVANCE, "Advance Payment"),
+        (TYPE_INSTALLMENT, "Term / Part Payment"),
+        (TYPE_FINAL, "Final Settlement"),
+    )
+
+    STATUS_POSTED = "posted"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_POSTED, "Posted"),
+        (STATUS_CANCELLED, "Cancelled"),
+    )
+
+    payment_number = models.CharField(max_length=40, blank=True)
+    job_order = models.ForeignKey(
+        JobWorkOrder, null=True, blank=True, on_delete=models.PROTECT, related_name="payments"
+    )
+    bill = models.ForeignKey(
+        JobWorkBill, null=True, blank=True, on_delete=models.PROTECT, related_name="payments"
+    )
+    payment_term = models.ForeignKey(
+        JobWorkPaymentTerm, null=True, blank=True, on_delete=models.SET_NULL, related_name="payments"
+    )
+    worker = models.ForeignKey(
+        JobWorker, null=True, blank=True, on_delete=models.PROTECT, related_name="payments"
+    )
+    payment_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_INSTALLMENT, db_index=True)
+    term_label = models.CharField(max_length=120, blank=True)
+    payment_date = models.DateField(default=timezone.localdate, db_index=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=4)
+    tds_amount = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    payment_mode = models.CharField(max_length=40, default="NEFT")
+    payment_reference = models.CharField(max_length=120, blank=True)
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default=STATUS_POSTED, db_index=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="recorded_jobwork_payments",
+    )
+    cancel_reason = models.CharField(max_length=255, blank=True)
+    remarks = models.CharField(max_length=255, blank=True)
+    financial_year = models.ForeignKey(
+        "accounting.FinancialYear",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="jobwork_payments",
+    )
+
+    class Meta:
+        db_table = "jobwork_payments"
+        ordering = ["-payment_date", "-id"]
+        indexes = [
+            models.Index(fields=["company", "payment_date"]),
+            models.Index(fields=["company", "job_order"]),
+            models.Index(fields=["company", "bill"]),
+            models.Index(fields=["company", "worker"]),
+        ]
+
+    @property
+    def total_settled(self):
+        return (self.amount or Decimal("0")) + (self.tds_amount or Decimal("0"))
+
+    def save(self, *args, **kwargs):
+        if not self.payment_number and self.company_id:
+            self.payment_number = _next_code(JobWorkPayment, self.company, "JWP", field="payment_number")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.payment_number or f"JWP#{self.pk}"
+
 

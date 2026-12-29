@@ -1343,3 +1343,157 @@ class OperationalOverhaulTests(Base):
             **self.H,
         )
         self.assertEqual(bad.status_code, 400)
+
+    def test_multi_term_payments_and_accounts_ledger(self):
+        self.client.force_authenticate(self.admin)
+
+        # 1. Assign worker & receive 100 pcs @ ₹10 = ₹1000 billable
+        asn = self.client.post(
+            "/api/jobwork/operations/assignments/",
+            {
+                "stage": self.weaving_stage_id,
+                "worker": self.worker["id"],
+                "job_type": self.jtype["id"],
+                "assigned_qty": "100",
+                "rate": "10",
+            },
+            format="json",
+            **self.H,
+        ).json()
+
+        # 2. Set 3-term payment schedule on the Work Order (30% / 40% / 30%)
+        terms_res = self.client.post(
+            f"/api/jobwork/orders/{self.order['id']}/payment-terms/",
+            {
+                "terms": [
+                    {"term_label": "Term 1 - 30% Advance", "percentage": "30", "planned_amount": "300", "worker": self.worker["id"]},
+                    {"term_label": "Term 2 - 40% Mid Payment", "percentage": "40", "planned_amount": "400", "worker": self.worker["id"]},
+                    {"term_label": "Term 3 - 30% Final", "percentage": "30", "planned_amount": "300", "worker": self.worker["id"]},
+                ]
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(terms_res.status_code, 200, terms_res.content)
+        terms = terms_res.json()["terms"]
+        self.assertEqual(len(terms), 3)
+
+        # 3. Record Term 1 Advance directly against Work Order
+        adv_res = self.client.post(
+            "/api/jobwork/operations/payments/",
+            {
+                "job_order": self.order["id"],
+                "worker": self.worker["id"],
+                "payment_term": terms[0]["id"],
+                "payment_type": "advance",
+                "term_label": "Term 1 - 30% Advance",
+                "amount": "300",
+                "payment_mode": "NEFT",
+                "payment_reference": "UTR-ADV-001",
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(adv_res.status_code, 201, adv_res.content)
+
+        # 4. Receive 100 pcs, create & approve Worker Bill for ₹1000
+        rcpt = self.client.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": asn["id"],
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "100",
+            },
+            format="json",
+            **self.H,
+        ).json()
+        bill = self.client.post(
+            "/api/jobwork/operations/bills/",
+            {"worker": self.worker["id"], "receipt_ids": [rcpt["id"]]},
+            format="json",
+            **self.H,
+        ).json()
+        self.assertEqual(
+            self.client.post(
+                f"/api/jobwork/operations/bills/{bill['id']}/approve/", {}, format="json", **self.H
+            ).status_code,
+            200,
+        )
+
+        # 5. Pay Bill Term 2 (partial ₹400) -> status becomes partially_paid, balance ₹600
+        p1_res = self.client.post(
+            f"/api/jobwork/operations/bills/{bill['id']}/pay/",
+            {
+                "amount": "400",
+                "term_label": "Term 2 - 40% Mid Payment",
+                "payment_term": terms[1]["id"],
+                "payment_mode": "UPI",
+                "payment_reference": "UPI-400",
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(p1_res.status_code, 200, p1_res.content)
+        b1 = p1_res.json()
+        self.assertEqual(b1["status"], "partially_paid")
+        self.assertEqual(D(b1["paid_amount"]), D("400"))
+        self.assertEqual(D(b1["balance_amount"]), D("600"))
+
+        # Guardrail: overpayment rejected
+        over = self.client.post(
+            f"/api/jobwork/operations/bills/{bill['id']}/pay/",
+            {"amount": "700", "payment_mode": "NEFT"},
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(over.status_code, 400)
+
+        # 6. Pay Bill Term 3 (remaining ₹600 = ₹580 bank + ₹20 TDS) -> status becomes paid
+        p2_res = self.client.post(
+            f"/api/jobwork/operations/bills/{bill['id']}/pay/",
+            {
+                "amount": "580",
+                "tds_amount": "20",
+                "term_label": "Term 3 - Final Settlement",
+                "payment_mode": "RTGS",
+                "payment_reference": "RTGS-FINAL",
+            },
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(p2_res.status_code, 200, p2_res.content)
+        b2 = p2_res.json()
+        self.assertEqual(b2["status"], "paid")
+        self.assertEqual(D(b2["paid_amount"]), D("1000"))
+        self.assertEqual(D(b2["balance_amount"]), D("0"))
+        self.assertEqual(b2["payments_count"], 2)
+
+        # 7. Cancel last payment -> bill reverts cleanly to partially_paid (balance ₹600)
+        last_pay_id = b2["payments"][0]["id"]
+        c_res = self.client.post(
+            f"/api/jobwork/operations/payments/{last_pay_id}/cancel/",
+            {"reason": "Cheque bounced"},
+            format="json",
+            **self.H,
+        )
+        self.assertEqual(c_res.status_code, 200, c_res.content)
+        b_after = self.client.get(f"/api/jobwork/operations/bills/{bill['id']}/", **self.H).json()
+        self.assertEqual(b_after["status"], "partially_paid")
+        self.assertEqual(D(b_after["balance_amount"]), D("600"))
+
+        # 8. Order Accounts & Worker Party Ledger match totals
+        acc = self.client.get(f"/api/jobwork/orders/{self.order['id']}/accounts/", **self.H).json()
+        self.assertEqual(acc["summary"]["advance_paid"], 300.0)
+        self.assertEqual(acc["summary"]["bill_installments_paid"], 400.0)
+        self.assertEqual(acc["summary"]["total_paid"], 700.0)
+        self.assertEqual(acc["terms"][0]["status"], "paid")
+        self.assertEqual(acc["terms"][1]["status"], "paid")
+
+        ledger = self.client.get(f"/api/jobwork/ledger/?worker={self.worker['id']}", **self.H).json()
+        self.assertEqual(ledger["totals"]["total_billed"], 1000.0)
+        self.assertEqual(ledger["totals"]["total_paid"], 700.0)
+        self.assertEqual(ledger["totals"]["outstanding_balance"], 300.0)
+        self.assertEqual(len(ledger["entries"]), 3)
+

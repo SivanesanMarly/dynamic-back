@@ -6,6 +6,7 @@ from .views import (
     JobWorkCategoryViewSet,
     JobWorkCompanyMembersView,
     JobWorkDashboardView,
+    JobWorkLedgerView,
     JobWorkerRateViewSet,
     JobWorkerViewSet,
     JobWorkOperationActionView,
@@ -34,6 +35,7 @@ urlpatterns = [
     path("setup/", JobWorkSetupView.as_view(), name="jobwork-setup"),
     path("members/", JobWorkCompanyMembersView.as_view(), name="jobwork-members"),
     path("dashboard/", JobWorkDashboardView.as_view(), name="jobwork-dashboard"),
+    path("ledger/", JobWorkLedgerView.as_view(), name="jobwork-ledger"),
     path("operations/<str:resource>/", JobWorkOperationsView.as_view(), name="jobwork-operations"),
     path(
         "operations/<str:resource>/<int:pk>/",

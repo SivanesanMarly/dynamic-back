@@ -23,6 +23,7 @@ from .models import (
     JobWorkStage,
     JobWorkType,
     JobWorkAssignment, JobWorkBill, JobWorkIssue, JobWorkJobSheet,
+    JobWorkPayment, JobWorkPaymentTerm,
     JobWorkShortage, JobWorkStageReceipt,
 )
 from .permissions import (
@@ -58,6 +59,7 @@ from .serializers import (
     StageUpdateSerializer,
     JobWorkAssignmentSerializer, JobWorkIssueSerializer, JobWorkStageReceiptSerializer,
     JobWorkShortageSerializer, JobWorkJobSheetSerializer, JobWorkBillSerializer,
+    JobWorkPaymentSerializer, JobWorkPaymentTermSerializer,
 )
 from .services import job_order as svc
 from .services.setup import run_setup
@@ -249,12 +251,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "retrieve": PERM_VIEW,
         "stock_check": PERM_VIEW,
         "reservations": PERM_VIEW,
+        "accounts": PERM_VIEW,
         "update_status": PERM_VIEW,
         "create": PERM_ORDER_CREATE,
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
         "allocate_members": PERM_ORDER_EDIT,
         "migrate_mode": PERM_ORDER_EDIT,
+        "payment_terms": PERM_ORDER_EDIT,
         "release_reservations": PERM_RESERVATION,
     }
 
@@ -394,6 +398,34 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             },
             status=http.HTTP_200_OK,
         )
+
+    # ---- Work Order Accounts & Multi-Term Payment Schedule ------------
+    def _serialize_order_accounts(self, order, request):
+        data = operations.get_order_accounts(order)
+        ctx = {"request": request}
+        return {
+            "order_id": data["order_id"],
+            "order_number": data["order_number"],
+            "job_work_mode": data["job_work_mode"],
+            "summary": data["summary"],
+            "terms": JobWorkPaymentTermSerializer(data["terms"], many=True, context=ctx).data,
+            "bills": JobWorkBillSerializer(data["bills"], many=True, context=ctx).data,
+            "payments": JobWorkPaymentSerializer(data["payments"], many=True, context=ctx).data,
+        }
+
+    @action(detail=True, methods=["get"], url_path="accounts")
+    def accounts(self, request, pk=None):
+        order = self.get_object()
+        return Response(self._serialize_order_accounts(order, request))
+
+    @action(detail=True, methods=["post"], url_path="payment-terms")
+    def payment_terms(self, request, pk=None):
+        order = self.get_object()
+        terms_in = request.data.get("terms") if isinstance(request.data, dict) else request.data
+        if not isinstance(terms_in, list):
+            raise DRFValidationError({"terms": "Send a list of payment terms."})
+        operations.save_order_payment_terms(order.pk, request.user, terms_in)
+        return Response(self._serialize_order_accounts(order, request))
 
     # ---- stock check (request -> response) ---------------------------
     @action(detail=False, methods=["get"], url_path="stock-check")
@@ -767,6 +799,7 @@ def _operation_queryset(company, resource, user=None):
             JobWorkBill.objects.filter(company=company)
             .select_related("worker", "created_by", "approved_by", "paid_by")
             .prefetch_related(
+                "payments__recorded_by",
                 "lines__receipt__output_product",
                 "lines__receipt__uom",
                 "lines__assignment__job_type",
@@ -777,6 +810,16 @@ def _operation_queryset(company, resource, user=None):
         if allowed is not None:
             qs = qs.filter(lines__assignment__stage__job_order_id__in=allowed).distinct()
         return qs, JobWorkBillSerializer
+    if resource == "payments":
+        qs = JobWorkPayment.objects.filter(company=company).select_related(
+            "job_order", "bill", "payment_term", "worker", "recorded_by"
+        )
+        if allowed is not None:
+            qs = qs.filter(
+                Q(job_order_id__in=allowed)
+                | Q(bill__lines__assignment__stage__job_order_id__in=allowed)
+            ).distinct()
+        return qs, JobWorkPaymentSerializer
     raise DRFValidationError("Unknown job work resource.")
 
 
@@ -793,6 +836,7 @@ class JobWorkOperationsView(CompanyScopedAPIView):
         order_id = request.query_params.get("order")
         stage_id = request.query_params.get("stage")
         worker_id = request.query_params.get("worker")
+        bill_id = request.query_params.get("bill")
         status_filter = request.query_params.get("status")
         unbilled = request.query_params.get("unbilled")
         date_from = request.query_params.get("date_from")
@@ -845,6 +889,7 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                     bill_lines__bill__status__in=[
                         JobWorkBill.STATUS_DRAFT,
                         JobWorkBill.STATUS_APPROVED,
+                        JobWorkBill.STATUS_PARTIALLY_PAID,
                         JobWorkBill.STATUS_PAID,
                     ]
                 )
@@ -881,6 +926,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
         elif resource == "bills":
             if job_work_mode:
                 qs = qs.filter(lines__assignment__stage__job_order__job_work_mode=job_work_mode).distinct()
+            if order_id:
+                qs = qs.filter(lines__assignment__stage__job_order_id=order_id).distinct()
             if worker_id:
                 qs = qs.filter(worker_id=worker_id)
             if status_filter:
@@ -889,6 +936,24 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 qs = qs.filter(bill_date__gte=date_from)
             if date_to:
                 qs = qs.filter(bill_date__lte=date_to)
+        elif resource == "payments":
+            if job_work_mode:
+                qs = qs.filter(job_order__job_work_mode=job_work_mode)
+            if order_id:
+                qs = qs.filter(
+                    Q(job_order_id=order_id)
+                    | Q(bill__lines__assignment__stage__job_order_id=order_id)
+                ).distinct()
+            if worker_id:
+                qs = qs.filter(worker_id=worker_id)
+            if bill_id:
+                qs = qs.filter(bill_id=bill_id)
+            if status_filter:
+                qs = qs.filter(status=status_filter)
+            if date_from:
+                qs = qs.filter(payment_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(payment_date__lte=date_to)
 
         return Response(serializer(qs, many=True, context={"request": request}).data)
 
@@ -1060,6 +1125,36 @@ class JobWorkOperationsView(CompanyScopedAPIView):
             )
             return Response(JobWorkBillSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
+        if resource == "payments":
+            if not has_jobwork_permission(request.user, company, PERM_STAGE_CONFIRM):
+                return Response(
+                    {"detail": f"You need the '{PERM_STAGE_CONFIRM}' permission to record payments."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
+            order_id = data.get("job_order") or None
+            if allowed is not None and order_id and int(order_id) not in allowed:
+                return Response(
+                    {"detail": "You are not allocated to this job work order."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
+            row = operations.record_payment(
+                company,
+                request.user,
+                job_order_id=order_id,
+                bill_id=data.get("bill") or None,
+                worker_id=data.get("worker") or None,
+                payment_term_id=data.get("payment_term") or None,
+                payment_type=data.get("payment_type") or JobWorkPayment.TYPE_ADVANCE,
+                term_label=data.get("term_label", ""),
+                payment_date=data.get("payment_date") or None,
+                amount=data.get("amount"),
+                tds_amount=data.get("tds_amount", 0),
+                payment_mode=data.get("payment_mode", "NEFT"),
+                payment_reference=data.get("payment_reference", ""),
+                remarks=data.get("remarks", ""),
+            )
+            return Response(JobWorkPaymentSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
+
         raise DRFValidationError("Unknown job work resource.")
 
 
@@ -1123,10 +1218,44 @@ class JobWorkOperationActionView(CompanyScopedAPIView):
                     request.user,
                     payment_mode=data.get("payment_mode", ""),
                     payment_reference=data.get("payment_reference", ""),
+                    amount=data.get("amount"),
+                    tds_amount=data.get("tds_amount", 0),
+                    payment_date=data.get("payment_date") or None,
+                    term_label=data.get("term_label", ""),
+                    payment_type=data.get("payment_type") or None,
+                    payment_term_id=data.get("payment_term") or None,
+                    remarks=data.get("remarks", ""),
                 )
             else:
                 row = operations.cancel_bill(company, pk, request.user, data.get("reason", ""))
             return Response(JobWorkBillSerializer(row, context={"request": request}).data)
 
+        if resource == "payments" and action_name == "cancel":
+            if not has_jobwork_permission(request.user, company, PERM_STAGE_CONFIRM):
+                return Response(
+                    {"detail": f"You need the '{PERM_STAGE_CONFIRM}' permission to cancel payments."},
+                    status=http.HTTP_403_FORBIDDEN,
+                )
+            row = operations.cancel_payment(company, pk, request.user, data.get("reason", ""))
+            return Response(JobWorkPaymentSerializer(row, context={"request": request}).data)
+
         raise DRFValidationError("Unknown operation action.")
+
+
+class JobWorkLedgerView(CompanyScopedAPIView):
+    """GET /api/jobwork/ledger/?worker=<id>&date_from=...&date_to=... — Party-wise Accounts Ledger."""
+
+    permission_classes = [JobWorkPermission]
+    permission_map = {"get": PERM_VIEW}
+
+    def get(self, request):
+        company = self.get_company()
+        worker_id = request.query_params.get("worker") or None
+        date_from = request.query_params.get("date_from") or None
+        date_to = request.query_params.get("date_to") or None
+        data = operations.get_worker_ledger(
+            company, worker_id=worker_id, date_from=date_from, date_to=date_to
+        )
+        return Response(data)
+
 
