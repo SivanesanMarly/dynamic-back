@@ -63,11 +63,11 @@ class Command(BaseCommand):
             company = Company.objects.filter(is_deleted=False).first()
         if not company:
             company = Company.objects.create(
-                name="Dynamic Zippers Pvt. Ltd.",
+                name="DYNAMIC DOST",
                 is_default=True,
-                email="dispatch@dynamiczippers.in",
+                email="dispatch@dynamicdost.in",
                 phone="9842211000",
-                company_prefix="DZP",
+                company_prefix="DD",
             )
 
         admin_user, _ = User.objects.get_or_create(
