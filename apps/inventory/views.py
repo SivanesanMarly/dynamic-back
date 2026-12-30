@@ -61,7 +61,8 @@ class WarehouseViewSet(viewsets.ModelViewSet):
             qs = qs.filter(warehouse_type=wh_type)
         mode = (self.request.query_params.get("mode") or "").strip().lower()
         if mode in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL):
-            qs = qs.filter(warehouse_type__in=[mode, Warehouse.TYPE_BOTH])
+            strict = qs.filter(warehouse_type=mode)
+            qs = strict if strict.exists() else qs.filter(warehouse_type__in=[mode, Warehouse.TYPE_BOTH])
         return qs.order_by("name")
 
     def perform_create(self, serializer):
@@ -78,13 +79,12 @@ class WarehouseViewSet(viewsets.ModelViewSet):
             qs = qs.filter(warehouse_type=wh_type)
         mode = (request.query_params.get("mode") or "").strip().lower()
         if mode in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL):
-            qs = qs.filter(warehouse_type__in=[mode, Warehouse.TYPE_BOTH])
-            # Sort exact-type warehouses first, then general ("both") warehouses
-            items = sorted(
-                qs.order_by("name"),
-                key=lambda w: (0 if w.warehouse_type == mode else 1, w.name.lower()),
-            )
-            return Response(WarehouseMinimalSerializer(items, many=True).data)
+            strict = qs.filter(warehouse_type=mode).order_by("name")
+            if strict.exists():
+                return Response(WarehouseMinimalSerializer(strict, many=True).data)
+            # Fallback to 'both' only when the company has not set up any dedicated warehouses for this mode yet
+            fallback = qs.filter(warehouse_type=Warehouse.TYPE_BOTH).order_by("name")
+            return Response(WarehouseMinimalSerializer(fallback, many=True).data)
         return Response(WarehouseMinimalSerializer(qs.order_by("warehouse_type", "name"), many=True).data)
 
     @action(detail=True, methods=["get"], url_path="stock-summary")

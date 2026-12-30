@@ -158,6 +158,9 @@ class Command(BaseCommand):
                 if wh.warehouse_type != wh_type:
                     wh.warehouse_type = wh_type
                     updates.append("warehouse_type")
+                if wh.name != name and not Warehouse.objects.filter(company=company, name=name).exclude(pk=wh.pk).exists():
+                    wh.name = name
+                    updates.append("name")
                 if not wh.location and location:
                     wh.location = location
                     updates.append("location")
@@ -165,34 +168,34 @@ class Command(BaseCommand):
                     wh.save(update_fields=updates)
             return wh
 
-        # General / Legacy stores
+        # Legacy stores — strictly separated (no overlap between Internal and External)
         wh_main = ensure_warehouse(
-            "MAIN", "Main Tape & Raw Store (Tiruppur)", Warehouse.TYPE_BOTH, "Central Campus, Tiruppur"
+            "MAIN", "Main Factory Raw Store (Tiruppur)", Warehouse.TYPE_INTERNAL, "Unit 1 - Central Campus, Tiruppur"
         )
         wh_wip = ensure_warehouse(
-            "WIP", "Job Work WIP Hub", Warehouse.TYPE_EXTERNAL, "Vendor Transit Yard, Tiruppur"
+            "WIP", "External Vendor WIP Hub", Warehouse.TYPE_EXTERNAL, "Vendor Transit Yard, Tiruppur"
         )
         wh_fg = ensure_warehouse(
-            "FG", "Finished Zippers Store", Warehouse.TYPE_INTERNAL, "Unit 1 - Finished Goods Bay, Tiruppur"
+            "FG", "In-House Finished Zippers Bay", Warehouse.TYPE_INTERNAL, "Unit 1 - Finished Goods Bay, Tiruppur"
         )
 
-        # Dedicated Internal Warehouses (In-House Factory Floors)
+        # Dedicated Internal Warehouses (In-House Factory Only)
         wh_int_raw = ensure_warehouse(
-            "INT-RAW", "Internal Raw & Tape Store (In-House)", Warehouse.TYPE_INTERNAL, "Unit 1 - Ground Floor, Tiruppur"
+            "INT-RAW", "In-House Raw & Tape Store (Unit 1)", Warehouse.TYPE_INTERNAL, "Unit 1 - Ground Floor, Tiruppur"
         )
         wh_int_wip = ensure_warehouse(
-            "INT-WIP", "Internal Production WIP & Floor Store", Warehouse.TYPE_INTERNAL, "Unit 1 - First Floor, Tiruppur"
+            "INT-WIP", "In-House Production Floor Store (Unit 1)", Warehouse.TYPE_INTERNAL, "Unit 1 - First Floor, Tiruppur"
         )
         wh_int_fg = ensure_warehouse(
-            "INT-FG", "Internal Finished Zippers Store", Warehouse.TYPE_INTERNAL, "Unit 1 - Dispatch Bay, Tiruppur"
+            "INT-FG", "In-House Packing & Dispatch Store (Unit 1)", Warehouse.TYPE_INTERNAL, "Unit 1 - Dispatch Bay, Tiruppur"
         )
 
-        # Dedicated External Warehouses (Outward Job Work / Vendor Hubs)
+        # Dedicated External Warehouses (Outward Job Worker / Vendor Hubs Only)
         wh_ext_hub = ensure_warehouse(
-            "EXT-HUB", "External Job Work Dispatch Hub", Warehouse.TYPE_EXTERNAL, "Outward Gate B, Tiruppur"
+            "EXT-HUB", "Outward Job Work Dispatch Hub (Gate B)", Warehouse.TYPE_EXTERNAL, "Outward Gate B, Tiruppur"
         )
         wh_ext_ret = ensure_warehouse(
-            "EXT-RET", "External Job Work Receipt & QC Store", Warehouse.TYPE_EXTERNAL, "Inward QC Dock B, Tiruppur"
+            "EXT-RET", "Vendor Inward Receipt & QC Store (Dock B)", Warehouse.TYPE_EXTERNAL, "Inward QC Dock B, Tiruppur"
         )
 
         # Internal Factory Departments (scoped to Internal WIP / Raw warehouses)
