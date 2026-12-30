@@ -111,11 +111,73 @@ def refresh_states(order):
 
 
 # ───────────────────────────── create ──────────────────────────────
+def _resolve_mode_warehouse(company, job_work_mode, warehouse_id=None, department=None):
+    """
+    Resolve and validate the Internal/External warehouse for a Job Work Order.
+    - If warehouse_id is passed, ensure it belongs to the company and matches job_work_mode
+      (internal/both for Internal Job Work; external/both for External Job Work).
+    - If department is provided (Internal mode) and warehouse_id is omitted, use department.warehouse
+      when compatible.
+    - Otherwise auto-select the company's first active exact-type warehouse, falling back to 'both'.
+    """
+    from apps.inventory.models import Warehouse
+
+    mode = (job_work_mode or O.MODE_EXTERNAL).strip().lower()
+    if warehouse_id:
+        wh = Warehouse.objects.filter(
+            company=company, pk=warehouse_id, is_active=True, is_deleted=False
+        ).first()
+        if not wh:
+            raise ValidationError({"warehouse": "Selected warehouse was not found or is inactive."})
+        if mode == O.MODE_INTERNAL and wh.warehouse_type == Warehouse.TYPE_EXTERNAL:
+            raise ValidationError(
+                {
+                    "warehouse": (
+                        f"'{wh.code} – {wh.name}' is an External Warehouse. "
+                        "Select an Internal (or General) warehouse for Internal Job Work."
+                    )
+                }
+            )
+        if mode == O.MODE_EXTERNAL and wh.warehouse_type == Warehouse.TYPE_INTERNAL:
+            raise ValidationError(
+                {
+                    "warehouse": (
+                        f"'{wh.code} – {wh.name}' is an Internal Warehouse. "
+                        "Select an External (or General) warehouse for External Job Work."
+                    )
+                }
+            )
+        return wh
+
+    if mode == O.MODE_INTERNAL and department and getattr(department, "warehouse_id", None):
+        dept_wh = department.warehouse
+        if dept_wh and dept_wh.is_active and not dept_wh.is_deleted and dept_wh.warehouse_type != Warehouse.TYPE_EXTERNAL:
+            return dept_wh
+
+    exact = (
+        Warehouse.objects.filter(
+            company=company, is_active=True, is_deleted=False, warehouse_type=mode
+        )
+        .order_by("id")
+        .first()
+    )
+    if exact:
+        return exact
+    return (
+        Warehouse.objects.filter(
+            company=company, is_active=True, is_deleted=False, warehouse_type=Warehouse.TYPE_BOTH
+        )
+        .order_by("id")
+        .first()
+    )
+
+
 @transaction.atomic
 def create_job_order(
     company, user, *, sales_order_item_id=None, product_id=None, uom_id=None,
     qty_from_stock=0, qty_for_job_work=None,
-    delivery_mode=O.DELIVERY_PARTIAL, job_work_mode=O.MODE_EXTERNAL, department_id=None,
+    delivery_mode=O.DELIVERY_PARTIAL, job_work_mode=O.MODE_EXTERNAL,
+    warehouse_id=None, department_id=None,
     due_date=None, remarks="", stages=None,
     order_date=None, assigned_member_ids=None,
     warehouse_member_ids=None, manager_member_ids=None,
@@ -140,9 +202,15 @@ def create_job_order(
 
     department = None
     if department_id:
-        department = Department.objects.filter(company=company, pk=department_id, is_deleted=False).first()
+        department = Department.objects.select_related("warehouse").filter(
+            company=company, pk=department_id, is_deleted=False
+        ).first()
         if not department:
             raise ValidationError({"department": "Selected department was not found for this company."})
+
+    warehouse = _resolve_mode_warehouse(
+        company, job_work_mode, warehouse_id=warehouse_id, department=department
+    )
 
     so = None
     item = None
@@ -249,6 +317,7 @@ def create_job_order(
     order = JobWorkOrder.objects.create(
         company=company,
         job_work_mode=job_work_mode,
+        warehouse=warehouse,
         department=department,
         sales_order=so,
         sales_order_item=item,
@@ -495,6 +564,11 @@ def update_order(order_id, user, data):
             changed.append(f"delivery mode -> {data['delivery_mode']}")
         order.delivery_mode = data["delivery_mode"]
 
+    if "warehouse" in data:
+        wh = _resolve_mode_warehouse(order.company, order.job_work_mode, warehouse_id=data.get("warehouse"))
+        if wh != order.warehouse:
+            changed.append(f"warehouse -> {wh.code if wh else 'None'}")
+        order.warehouse = wh
     if "order_date" in data and data["order_date"]:
         order.order_date = data["order_date"]
         changed.append(f"order date -> {data['order_date']}")
@@ -734,6 +808,7 @@ def migrate_job_work_mode(
     target_mode,
     migration_type="switch",
     migrate_qty=None,
+    warehouse_id=None,
     department_id=None,
     reason="",
 ):
@@ -766,7 +841,7 @@ def migrate_job_work_mode(
 
     department = None
     if target_mode == O.MODE_INTERNAL and department_id:
-        department = Department.objects.filter(
+        department = Department.objects.select_related("warehouse").filter(
             company=order.company, pk=department_id, is_deleted=False
         ).first()
         if not department:
@@ -774,31 +849,38 @@ def migrate_job_work_mode(
                 {"department": "Selected department was not found for this company."}
             )
 
+    target_warehouse = _resolve_mode_warehouse(
+        order.company, target_mode, warehouse_id=warehouse_id, department=department
+    )
+
     old_mode = order.job_work_mode
     old_label = valid_modes[old_mode]
     new_label = valid_modes[target_mode]
     reason_clean = (reason or "").strip()[:255]
     now = timezone.now()
 
+    wh_note = f" (Warehouse: {target_warehouse.code} – {target_warehouse.name})" if target_warehouse else ""
+    dept_note = f" (Dept: {department.name})" if department else ""
+    reason_note = f" — Reason: {reason_clean}" if reason_clean else ""
+
     if migration_type == "switch":
         order.migrated_from_mode = old_mode
         order.job_work_mode = target_mode
+        order.warehouse = target_warehouse
         order.department = department if target_mode == O.MODE_INTERNAL else None
         order.migrated_at = now
         order.migrated_by = user
         order.migration_reason = reason_clean
         order.save(
             update_fields=[
-                "migrated_from_mode", "job_work_mode", "department",
+                "migrated_from_mode", "job_work_mode", "warehouse", "department",
                 "migrated_at", "migrated_by", "migration_reason", "updated_at",
             ]
         )
-        dept_note = f" (Dept: {department.name})" if department else ""
-        reason_note = f" — Reason: {reason_clean}" if reason_clean else ""
         log(
             order,
             "mode_migrated",
-            f"Migrated mid-way from {old_label} to {new_label}{dept_note}.{reason_note}",
+            f"Migrated mid-way from {old_label} to {new_label}{wh_note}{dept_note}.{reason_note}",
             user,
         )
         return order, None
@@ -848,10 +930,11 @@ def migrate_job_work_mode(
             st.planned_qty = max(new_planned, floor_qty)
             st.save(update_fields=["planned_qty", "updated_at"])
 
-    # 2. Create linked child order in the target mode
+    # 2. Create linked child order in the target mode with its matching Internal/External warehouse
     child = JobWorkOrder.objects.create(
         company=order.company,
         job_work_mode=target_mode,
+        warehouse=target_warehouse,
         department=department if target_mode == O.MODE_INTERNAL else None,
         sales_order=order.sales_order,
         sales_order_item=order.sales_order_item,
@@ -936,19 +1019,17 @@ def migrate_job_work_mode(
 
     refresh_states(child)
 
-    dept_note = f" (Dept: {department.name})" if department else ""
-    reason_note = f" — Reason: {reason_clean}" if reason_clean else ""
     log(
         order,
         "mode_migrated",
         f"Split & migrated {qty_to_move} {order.uom.code} mid-way from {old_label} to {new_label} "
-        f"as {child.order_number}{dept_note} (remaining on this order: {remaining_qty} {order.uom.code}).{reason_note}",
+        f"as {child.order_number}{wh_note}{dept_note} (remaining on this order: {remaining_qty} {order.uom.code}).{reason_note}",
         user,
     )
     log(
         child,
         "mode_migrated",
-        f"Created via mid-way migration from {order.order_number} ({old_label} -> {new_label}{dept_note}) "
+        f"Created via mid-way migration from {order.order_number} ({old_label} -> {new_label}{wh_note}{dept_note}) "
         f"for {qty_to_move} {order.uom.code}.{reason_note}",
         user,
     )

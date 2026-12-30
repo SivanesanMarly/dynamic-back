@@ -308,6 +308,14 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
         db_index=True,
         help_text="External = outside job worker/vendor; Internal = in-house factory department/floor.",
     )
+    warehouse = models.ForeignKey(
+        "inventory.Warehouse",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="job_work_orders",
+        help_text="Assigned Internal or External Warehouse for this Job Work Order.",
+    )
     department = models.ForeignKey(
         "inventory.Department",
         null=True,
