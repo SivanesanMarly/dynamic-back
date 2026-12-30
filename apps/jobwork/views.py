@@ -215,7 +215,7 @@ def _parse_ids(raw):
 
 class JobWorkOrderViewSet(JobWorkBaseViewSet):
     queryset = JobWorkOrder.objects.select_related(
-        "sales_order", "sales_order__customer", "product", "uom", "department",
+        "sales_order", "sales_order__customer", "product", "uom", "warehouse", "department",
         "created_by", "cancelled_by", "forced_by",
         "migrated_from_order", "migrated_by",
         "warehouse_updated_by", "manager_updated_by",
@@ -237,13 +237,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     date_filter_field = "order_date"
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = [
-        "status", "job_work_mode", "department",
+        "status", "job_work_mode", "warehouse", "department",
         "sales_order", "product", "sales_order_item",
         "warehouse_status", "manager_status", "is_forced_order",
     ]
     search_fields = [
         "order_number", "sales_order__order_number", "sales_order__customer_po_ref",
-        "sales_order__customer__name", "product__name", "product__product_code", "department__name",
+        "sales_order__customer__name", "product__name", "product__product_code",
+        "warehouse__name", "warehouse__code", "department__name",
     ]
     ordering_fields = ["order_date", "created_at", "order_number", "due_date", "status"]
 
@@ -310,6 +311,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             qty_for_job_work=d["qty_for_job_work"],
             delivery_mode=d["delivery_mode"],
             job_work_mode=d.get("job_work_mode", JobWorkOrder.MODE_EXTERNAL),
+            warehouse_id=d.get("warehouse"),
             department_id=d.get("department"),
             order_date=d.get("order_date"),
             due_date=d.get("due_date"),
@@ -380,6 +382,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             target_mode=d["target_mode"],
             migration_type=d.get("migration_type", "switch"),
             migrate_qty=d.get("migrate_qty"),
+            warehouse_id=d.get("warehouse"),
             department_id=d.get("department"),
             reason=d.get("reason", ""),
         )
@@ -722,6 +725,7 @@ def _operation_queryset(company, resource, user=None):
                 "stage__category",
                 "stage__job_order__product",
                 "stage__job_order__uom",
+                "stage__job_order__warehouse",
                 "stage__job_order__sales_order__customer",
             )
             .prefetch_related("receipts", "issues")

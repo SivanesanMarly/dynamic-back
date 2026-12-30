@@ -28,7 +28,7 @@ from apps.bom.models import BOM, BOMItem
 from apps.companies.models import Company
 from apps.customers.models import Customer
 from apps.delivery.models import JobWorkChallan, JobWorkItem
-from apps.inventory.models import Stock, Warehouse
+from apps.inventory.models import Department, Stock, Warehouse
 from apps.jobwork.models import (
     ItemRollSpec,
     JobWorkAssignment,
@@ -146,16 +146,70 @@ class Command(BaseCommand):
                 UserRole.objects.get_or_create(user=u, role=jw_role)
             members[uname] = u
 
-        # ── 2. Warehouses & UOMs ───────────────────────────────────────────
-        wh_main, _ = Warehouse.objects.get_or_create(
-            company=company, code="MAIN", defaults={"name": "Main Tape & Raw Store (Tiruppur)"}
+        # ── 2. Internal & External Warehouses, Departments & UOMs ──────────
+        def ensure_warehouse(code, name, wh_type, location):
+            wh, created = Warehouse.objects.get_or_create(
+                company=company,
+                code=code,
+                defaults={"name": name, "warehouse_type": wh_type, "location": location, "is_active": True},
+            )
+            updates = []
+            if not created:
+                if wh.warehouse_type != wh_type:
+                    wh.warehouse_type = wh_type
+                    updates.append("warehouse_type")
+                if not wh.location and location:
+                    wh.location = location
+                    updates.append("location")
+                if updates:
+                    wh.save(update_fields=updates)
+            return wh
+
+        # General / Legacy stores
+        wh_main = ensure_warehouse(
+            "MAIN", "Main Tape & Raw Store (Tiruppur)", Warehouse.TYPE_BOTH, "Central Campus, Tiruppur"
         )
-        wh_wip, _ = Warehouse.objects.get_or_create(
-            company=company, code="WIP", defaults={"name": "Job Work WIP Hub"}
+        wh_wip = ensure_warehouse(
+            "WIP", "Job Work WIP Hub", Warehouse.TYPE_EXTERNAL, "Vendor Transit Yard, Tiruppur"
         )
-        wh_fg, _ = Warehouse.objects.get_or_create(
-            company=company, code="FG", defaults={"name": "Finished Zippers Store"}
+        wh_fg = ensure_warehouse(
+            "FG", "Finished Zippers Store", Warehouse.TYPE_INTERNAL, "Unit 1 - Finished Goods Bay, Tiruppur"
         )
+
+        # Dedicated Internal Warehouses (In-House Factory Floors)
+        wh_int_raw = ensure_warehouse(
+            "INT-RAW", "Internal Raw & Tape Store (In-House)", Warehouse.TYPE_INTERNAL, "Unit 1 - Ground Floor, Tiruppur"
+        )
+        wh_int_wip = ensure_warehouse(
+            "INT-WIP", "Internal Production WIP & Floor Store", Warehouse.TYPE_INTERNAL, "Unit 1 - First Floor, Tiruppur"
+        )
+        wh_int_fg = ensure_warehouse(
+            "INT-FG", "Internal Finished Zippers Store", Warehouse.TYPE_INTERNAL, "Unit 1 - Dispatch Bay, Tiruppur"
+        )
+
+        # Dedicated External Warehouses (Outward Job Work / Vendor Hubs)
+        wh_ext_hub = ensure_warehouse(
+            "EXT-HUB", "External Job Work Dispatch Hub", Warehouse.TYPE_EXTERNAL, "Outward Gate B, Tiruppur"
+        )
+        wh_ext_ret = ensure_warehouse(
+            "EXT-RET", "External Job Work Receipt & QC Store", Warehouse.TYPE_EXTERNAL, "Inward QC Dock B, Tiruppur"
+        )
+
+        # Internal Factory Departments (scoped to Internal WIP / Raw warehouses)
+        depts = {}
+        for dcode, dname, dwh in [
+            ("INT-WEAVE", "In-House Tape Weaving Floor", wh_int_wip),
+            ("INT-DYE", "In-House Shade Dyeing Lab", wh_int_wip),
+            ("INT-CUT", "In-House Cutting & Slider Assembly Floor", wh_int_wip),
+            ("INT-PACK", "In-House Finishing & Export Packing", wh_int_fg),
+        ]:
+            dept, _ = Department.objects.get_or_create(
+                company=company,
+                warehouse=dwh,
+                code=dcode,
+                defaults={"name": dname, "is_active": True},
+            )
+            depts[dcode] = dept
 
         uoms = {}
         for code, name, wt in [
@@ -209,8 +263,9 @@ class Command(BaseCommand):
         zip_met5_oe = make_product("ZIP-MET5-OE-22", '#5 Brass Metal Open-End Denim Zipper 22" (Antique)', cat_fin, "finished", "PCS")
         zip_vis5_oe = make_product("ZIP-VIS5-OE-26", '#5 Vislon Molded Hoodie Zipper 26" (Olive)', cat_fin, "finished", "PCS")
 
-        # Opening stock for raw materials + partial finished stock
+        # Opening stock across General (MAIN), Internal (INT-RAW / INT-WIP / INT-FG), and External (EXT-HUB / EXT-RET) stores
         stock_rows = [
+            # General Central Store (MAIN)
             (wh_main, raw_yarn, "KG", D("850")),
             (wh_main, raw_mono, "KG", D("420")),
             (wh_main, raw_tape5, "ROLL", D("320")),
@@ -219,8 +274,34 @@ class Command(BaseCommand):
             (wh_main, raw_slider3, "PCS", D("40000")),
             (wh_main, raw_pinbox5, "PCS", D("50000")),
             (wh_main, raw_stop5, "PCS", D("80000")),
+            # Internal Raw & Tape Store (INT-RAW) — ready for Internal Job Work issues
+            (wh_int_raw, raw_yarn, "KG", D("600")),
+            (wh_int_raw, raw_mono, "KG", D("300")),
+            (wh_int_raw, raw_tape5, "ROLL", D("260")),
+            (wh_int_raw, raw_tape3, "ROLL", D("160")),
+            (wh_int_raw, raw_slider5, "PCS", D("55000")),
+            (wh_int_raw, raw_slider3, "PCS", D("35000")),
+            (wh_int_raw, raw_pinbox5, "PCS", D("42000")),
+            (wh_int_raw, raw_stop5, "PCS", D("60000")),
+            # Internal WIP & FG stores
+            (wh_int_wip, raw_tape5, "ROLL", D("95")),
+            (wh_int_wip, raw_slider5, "PCS", D("18000")),
+            (wh_int_fg, zip_nyl5_ce, "PCS", D("1200")),
+            (wh_int_fg, zip_nyl5_oe, "PCS", D("900")),
             (wh_fg, zip_nyl5_ce, "PCS", D("1500")),
             (wh_fg, zip_nyl5_oe, "PCS", D("800")),
+            # External Dispatch Hub (EXT-HUB) — ready for External Job Work issues
+            (wh_ext_hub, raw_yarn, "KG", D("720")),
+            (wh_ext_hub, raw_mono, "KG", D("350")),
+            (wh_ext_hub, raw_tape5, "ROLL", D("290")),
+            (wh_ext_hub, raw_tape3, "ROLL", D("175")),
+            (wh_ext_hub, raw_slider5, "PCS", D("60000")),
+            (wh_ext_hub, raw_slider3, "PCS", D("38000")),
+            (wh_ext_hub, raw_pinbox5, "PCS", D("48000")),
+            (wh_ext_hub, raw_stop5, "PCS", D("70000")),
+            # External Receipt & QC Store (EXT-RET)
+            (wh_ext_ret, zip_met5_oe, "PCS", D("600")),
+            (wh_ext_ret, zip_vis5_oe, "PCS", D("750")),
         ]
         for wh, prod, ucode, qty in stock_rows:
             st, created = Stock.objects.get_or_create(
@@ -374,11 +455,6 @@ class Command(BaseCommand):
                 defaults={"rate": r, "created_by": admin_user},
             )
 
-        # Idempotency guard: if demo orders already exist, stop cleanly here
-        if JobWorkOrder.objects.filter(company=company, remarks__contains="[DEMO-ZIPPER]").exists():
-            self.stdout.write(self.style.SUCCESS("Zipper demo data already present — skipped duplicate order seeding."))
-            return
-
         # ── 7. Helper to create Sales Order + Line ─────────────────────────
         def make_so(cust_key, po_ref, prod, qty, rate, delivery_offset_days):
             so = SalesOrder.objects.create(
@@ -413,6 +489,82 @@ class Command(BaseCommand):
                     "skip_reason": "Standard self-color slider" if skip else "",
                 })
             return out
+
+        def seed_internal_orders_and_backfill():
+            # Backfill existing orders that do not have a warehouse assigned yet
+            JobWorkOrder.objects.filter(
+                company=company, warehouse__isnull=True, job_work_mode=JobWorkOrder.MODE_EXTERNAL
+            ).update(warehouse=wh_ext_hub)
+            JobWorkOrder.objects.filter(
+                company=company, warehouse__isnull=True, job_work_mode=JobWorkOrder.MODE_INTERNAL
+            ).update(warehouse=wh_int_raw)
+
+            if JobWorkOrder.objects.filter(company=company, remarks__contains="[DEMO-ZIPPER-INTERNAL]").exists():
+                return
+
+            # Internal Order A: In-House Floor Cutting & Assembly (INT-RAW + INT-CUT)
+            _, line_int1 = make_so("CUST-KPR", "KPR-INT-2026-301", zip_nyl5_ce, D("3000"), D("12.00"), 6)
+            o_int1 = jw_order_svc.create_job_order(
+                company, admin_user,
+                sales_order_item_id=line_int1.id,
+                qty_from_stock=D("0"),
+                qty_for_job_work=D("3000"),
+                delivery_mode="full",
+                job_work_mode=JobWorkOrder.MODE_INTERNAL,
+                warehouse_id=wh_int_raw.id,
+                department_id=depts["INT-CUT"].id,
+                order_date=today - timedelta(days=3),
+                due_date=today + timedelta(days=6),
+                assigned_member_ids=[members["ravi.jw"].id, members["priya.jw"].id],
+                remarks="[DEMO-ZIPPER-INTERNAL] In-House Trouser Zippers — Internal Floor Production",
+                stages=stages_payload(D("3000"), today - timedelta(days=3), today + timedelta(days=6), skip_paint=True),
+            )
+            si1_map = {s.category.code: s for s in o_int1.stages.select_related("category")}
+            ai1_w = jw_ops.assign(
+                si1_map["WEAVING"], w_murugan, jt_weave5, D("3000"), D("0.75"),
+                admin_user, due_date=today, assigned_date=today - timedelta(days=3),
+                notes="In-house loom shift #1",
+            )
+            jw_ops.issue(
+                company, ai1_w, wh_int_raw,
+                [{"product": raw_tape5, "uom": uoms["ROLL"], "qty": D("10"), "rolls_issued": D("10"), "deduction_rate": D("420")}],
+                admin_user, today - timedelta(days=2),
+            )
+            jw_ops.receive(
+                company, ai1_w, wh_int_wip, zip_nyl5_ce, uoms["PCS"],
+                D("3000"), D("25"), D("5"), D("10"), D("0"), admin_user, today - timedelta(days=1),
+                "Internal weaving shift completed",
+            )
+            jw_order_svc.confirm_stage(si1_map["WEAVING"].id, admin_user, D("3000"), "Moved to In-House Dyeing")
+
+            # Internal Order B: Ready to Switch / Split to External (INT-WIP + INT-WEAVE)
+            _, line_int2 = make_so("CUST-LOY", "LOY-INT-2026-302", zip_inv3_ce, D("4000"), D("14.50"), 9)
+            jw_order_svc.create_job_order(
+                company, admin_user,
+                sales_order_item_id=line_int2.id,
+                qty_from_stock=D("0"),
+                qty_for_job_work=D("4000"),
+                delivery_mode="full",
+                job_work_mode=JobWorkOrder.MODE_INTERNAL,
+                warehouse_id=wh_int_raw.id,
+                department_id=depts["INT-WEAVE"].id,
+                order_date=today,
+                due_date=today + timedelta(days=9),
+                assigned_member_ids=[members["karthik.jw"].id],
+                remarks="[DEMO-ZIPPER-INTERNAL] In-House Invisible Zippers — Ready for Internal/External Split",
+                stages=stages_payload(D("4000"), today, today + timedelta(days=9), skip_paint=True),
+            )
+
+        # Idempotency guard: if external demo orders already exist, still ensure warehouses & internal demo orders exist
+        if JobWorkOrder.objects.filter(company=company, remarks__contains="[DEMO-ZIPPER]").exists():
+            seed_internal_orders_and_backfill()
+            self.stdout.write(
+                self.style.SUCCESS(
+                    "Internal & External Warehouses (INT-RAW, INT-WIP, INT-FG, EXT-HUB, EXT-RET), "
+                    "Internal Departments, stock, and Internal Job Work demo orders synced cleanly!"
+                )
+            )
+            return
 
         # ── ORDER 1: COMPLETED (12 days ago) — Full 4-stage lifecycle + Paid Bill ──
         _, line1 = make_so("CUST-KPR", "KPR-PO-2026-101", zip_nyl5_oe, D("5000"), D("18.50"), -1)
@@ -584,6 +736,9 @@ class Command(BaseCommand):
             stages=stages_payload(D("2000"), today, today + timedelta(days=10)),
         )
 
+        # ── INTERNAL JOB WORK DEMO ORDERS + WAREHOUSE BACKFILL ──────────────
+        seed_internal_orders_and_backfill()
+
         # ── EXTRA APPROVED SALES ORDER (ready for user to test "New Job Work Order" screen!) ──
         make_so("CUST-SHH", "SHAHI-NEW-2026-999", zip_met5_oe, D("4500"), D("27.50"), 14)
 
@@ -592,7 +747,8 @@ class Command(BaseCommand):
                 "Zipper industry demo data seeded!\n"
                 f"  Company: {company.name}\n"
                 "  Users: admin (Admin@12345), ravi.jw / priya.jw / karthik.jw (User@12345)\n"
-                "  Orders: 6 Job Work Orders (Completed, In Progress, Overdue, Ready) + 1 Unplanned Sales Order\n"
-                "  Includes: 5 Workers, 8 Work Types, 12 Zipper Products, 5 BOMs, 5 Roll Specs, Issue/Receipt DCs, Cutting Sheets, Shortages & Bills."
+                "  Warehouses: Internal (INT-RAW, INT-WIP, INT-FG, FG) · External (EXT-HUB, EXT-RET, WIP) · General (MAIN)\n"
+                "  Orders: 6 External + 2 Internal Job Work Orders + 1 Unplanned Sales Order\n"
+                "  Includes: 5 Workers, 8 Work Types, 4 Internal Departments, 12 Zipper Products, 5 BOMs, 5 Roll Specs, Issue/Receipt DCs, Cutting Sheets, Shortages & Bills."
             )
         )

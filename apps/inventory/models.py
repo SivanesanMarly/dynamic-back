@@ -15,14 +15,33 @@ from apps.suppliers.models import Supplier
 # Warehouse
 # ──────────────────────────────────────────────
 class Warehouse(CompanyAwareModel, BaseModel):
+    TYPE_INTERNAL = "internal"
+    TYPE_EXTERNAL = "external"
+    TYPE_BOTH = "both"
+    WAREHOUSE_TYPE_CHOICES = [
+        (TYPE_INTERNAL, "Internal Warehouse"),
+        (TYPE_EXTERNAL, "External Warehouse"),
+        (TYPE_BOTH, "General (Internal & External)"),
+    ]
+
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=50)
     location = models.CharField(max_length=255, blank=True)
+    warehouse_type = models.CharField(
+        max_length=12,
+        choices=WAREHOUSE_TYPE_CHOICES,
+        default=TYPE_BOTH,
+        db_index=True,
+        help_text="Internal = in-house factory store; External = outward job work/vendor hub; Both = general store.",
+    )
 
     class Meta:
         db_table = "warehouses"
         unique_together = [("company", "name"), ("company", "code")]
-        indexes = [models.Index(fields=["company", "is_deleted"])]
+        indexes = [
+            models.Index(fields=["company", "is_deleted"]),
+            models.Index(fields=["company", "warehouse_type"]),
+        ]
 
     def __str__(self):
         return f"{self.code} – {self.name}"

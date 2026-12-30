@@ -56,6 +56,12 @@ class WarehouseViewSet(viewsets.ModelViewSet):
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search))
+        wh_type = (self.request.query_params.get("warehouse_type") or "").strip().lower()
+        if wh_type in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL, Warehouse.TYPE_BOTH):
+            qs = qs.filter(warehouse_type=wh_type)
+        mode = (self.request.query_params.get("mode") or "").strip().lower()
+        if mode in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL):
+            qs = qs.filter(warehouse_type__in=[mode, Warehouse.TYPE_BOTH])
         return qs.order_by("name")
 
     def perform_create(self, serializer):
@@ -67,7 +73,19 @@ class WarehouseViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="minimal")
     def minimal(self, request):
         qs = Warehouse.objects.filter(company=_company(request), is_active=True, is_deleted=False)
-        return Response(WarehouseMinimalSerializer(qs, many=True).data)
+        wh_type = (request.query_params.get("warehouse_type") or "").strip().lower()
+        if wh_type in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL, Warehouse.TYPE_BOTH):
+            qs = qs.filter(warehouse_type=wh_type)
+        mode = (request.query_params.get("mode") or "").strip().lower()
+        if mode in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL):
+            qs = qs.filter(warehouse_type__in=[mode, Warehouse.TYPE_BOTH])
+            # Sort exact-type warehouses first, then general ("both") warehouses
+            items = sorted(
+                qs.order_by("name"),
+                key=lambda w: (0 if w.warehouse_type == mode else 1, w.name.lower()),
+            )
+            return Response(WarehouseMinimalSerializer(items, many=True).data)
+        return Response(WarehouseMinimalSerializer(qs.order_by("warehouse_type", "name"), many=True).data)
 
     @action(detail=True, methods=["get"], url_path="stock-summary")
     def stock_summary(self, request, pk=None):

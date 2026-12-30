@@ -21,20 +21,28 @@ from apps.product.models import Product, UnitOfMeasure
 # ──────────────────────────────────────────────
 class WarehouseSerializer(serializers.ModelSerializer):
     department_count = serializers.IntegerField(read_only=True)
+    warehouse_type_display = serializers.CharField(
+        source="get_warehouse_type_display", read_only=True
+    )
 
     class Meta:
         model = Warehouse
         fields = [
-            "id", "name", "code", "location", "is_active",
-            "department_count", "created_at", "updated_at",
+            "id", "name", "code", "location",
+            "warehouse_type", "warehouse_type_display",
+            "is_active", "department_count", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
 
 class WarehouseMinimalSerializer(serializers.ModelSerializer):
+    warehouse_type_display = serializers.CharField(
+        source="get_warehouse_type_display", read_only=True
+    )
+
     class Meta:
         model = Warehouse
-        fields = ["id", "name", "code"]
+        fields = ["id", "name", "code", "location", "warehouse_type", "warehouse_type_display"]
 
 
 # ──────────────────────────────────────────────
