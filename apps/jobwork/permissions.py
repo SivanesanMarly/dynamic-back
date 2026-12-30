@@ -79,12 +79,30 @@ def get_user_allocation_roles(user, company):
     }
 
 
+def has_accounts_access(user, company):
+    """Returns True if the user has Accounts module permissions in this company."""
+    if not (user and user.is_authenticated) or company is None:
+        return False
+    return bool(
+        user.has_permission("accounts.view", company)
+        or user.has_permission("accounts.payment.view", company)
+    )
+
+
 def has_jobwork_permission(user, company, code):
     if is_company_admin(user, company):
         return True
     if company is None:
         return False
     if bool(user.has_permission(code, company)):
+        return True
+
+    # Accounts users can view Job Work orders/bills/ledger and manage payment terms & bill payments
+    if code == PERM_VIEW and has_accounts_access(user, company):
+        return True
+    if code in (PERM_ORDER_EDIT, PERM_STAGE_CONFIRM) and bool(
+        user.has_permission("accounts.payment.view", company)
+    ):
         return True
 
     # If Admin explicitly allocated this user (Warehouse / Manager) to one or more

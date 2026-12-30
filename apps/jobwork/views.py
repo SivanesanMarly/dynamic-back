@@ -36,6 +36,7 @@ from .permissions import (
     PERM_VIEW,
     JobWorkPermission,
     get_user_allocation_roles,
+    has_accounts_access,
     has_jobwork_permission,
     is_company_admin,
 )
@@ -69,10 +70,10 @@ from .services import operations
 
 def _allowed_order_ids(company, user):
     """
-    Super admins and company admins see all job work orders in the company.
+    Super admins, company admins, and Accounts users see all job work orders in the company.
     Regular members (Warehouse / Managers) ONLY see job work orders allocated to them.
     """
-    if is_company_admin(user, company):
+    if is_company_admin(user, company) or has_accounts_access(user, company):
         return None
     return list(
         JobWorkOrder.objects.filter(company=company)
@@ -265,7 +266,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         company = self.get_company()
-        if not is_company_admin(self.request.user, company):
+        if not (is_company_admin(self.request.user, company) or has_accounts_access(self.request.user, company)):
             qs = qs.filter(
                 Q(assigned_members=self.request.user)
                 | Q(warehouse_members=self.request.user)
