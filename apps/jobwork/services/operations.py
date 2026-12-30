@@ -1282,19 +1282,29 @@ def get_order_accounts(order):
 
 def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
     """
-    Party-wise Accounts Ledger for External Job Workers:
+    Party-wise & Work-Order-wise Accounts Ledger for Job Work:
     - Summaries per worker (Total Billed, Advances, Installments Paid, Outstanding Balance)
+    - Work-Order-wise grouped statements (click a work order to see its full bill & payment division)
     - Chronological Debit/Credit statement (Bills vs Multi-Term Payments with running balance)
     """
     bills_qs = (
         JobWorkBill.objects.filter(company=company)
         .exclude(status__in=[JobWorkBill.STATUS_CANCELLED, JobWorkBill.STATUS_DRAFT])
         .select_related("worker")
-        .prefetch_related("lines__assignment__stage__job_order")
+        .prefetch_related(
+            "lines__assignment__stage__job_order__product",
+            "lines__assignment__stage__job_order__sales_order__customer",
+        )
     )
     payments_qs = (
         JobWorkPayment.objects.filter(company=company, status=JobWorkPayment.STATUS_POSTED)
-        .select_related("worker", "bill", "job_order", "payment_term")
+        .select_related(
+            "worker",
+            "bill",
+            "job_order__product",
+            "job_order__sales_order__customer",
+            "payment_term",
+        )
     )
 
     if worker_id:
@@ -1331,30 +1341,64 @@ def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
             }
         return worker_map[w.id]
 
+    order_meta = {}
+
+    def _remember_order(o):
+        if not o or o.id in order_meta:
+            return
+        customer = (
+            o.sales_order.customer.name
+            if o.sales_order_id and o.sales_order.customer_id
+            else "Direct / Force Order"
+        )
+        order_meta[o.id] = {
+            "order_id": o.id,
+            "order_number": o.order_number,
+            "job_work_mode": o.job_work_mode,
+            "product_name": o.product.name if o.product_id else "",
+            "customer_name": customer,
+            "order_date": str(o.order_date) if o.order_date else None,
+            "due_date": str(o.due_date) if o.due_date else None,
+            "order_status": o.status,
+            "order_status_display": o.get_status_display(),
+        }
+
     entries = []
     for b in bills:
         slot = _slot(b.worker)
         if slot:
             slot["total_billed"] += b.payable_amount or ZERO
             slot["bills_count"] += 1
-        order_nums = sorted({
-            ln.assignment.stage.job_order.order_number
-            for ln in b.lines.all()
-            if ln.assignment_id
-        })
+        bill_orders = []
+        seen_oids = set()
+        for ln in b.lines.all():
+            if ln.assignment_id:
+                jo = ln.assignment.stage.job_order
+                if jo.id not in seen_oids:
+                    seen_oids.add(jo.id)
+                    bill_orders.append(jo)
+                    _remember_order(jo)
+        primary_order = bill_orders[0] if bill_orders else None
+        order_nums = sorted({o.order_number for o in bill_orders})
         entries.append(
             {
                 "id": f"bill-{b.id}",
                 "record_id": b.id,
+                "bill_id": b.id,
                 "entry_type": "bill",
                 "date": str(b.bill_date),
                 "ref_number": b.bill_number,
                 "worker_id": b.worker_id,
                 "worker_name": b.worker.name,
+                "order_id": primary_order.id if primary_order else None,
                 "order_number": ", ".join(order_nums) if order_nums else None,
+                "product_name": primary_order.product.name if primary_order and primary_order.product_id else "",
+                "job_work_mode": primary_order.job_work_mode if primary_order else "",
                 "description": f"Worker Bill ({b.get_status_display()})",
                 "payment_mode": "",
                 "payment_reference": "",
+                "amount": float(b.payable_amount or ZERO),
+                "tds_amount": float(b.tds_amount or ZERO),
                 "credit": float(b.payable_amount or ZERO),
                 "debit": 0.0,
                 "sort_key": (str(b.bill_date), 0, b.id),
@@ -1371,22 +1415,38 @@ def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
                 slot["advance_paid"] += settled
             slot["total_paid"] += settled
             slot["payments_count"] += 1
+        jo = p.job_order
+        if not jo and p.bill_id:
+            first_line = p.bill.lines.select_related(
+                "assignment__stage__job_order__product",
+                "assignment__stage__job_order__sales_order__customer",
+            ).first()
+            if first_line and first_line.assignment_id:
+                jo = first_line.assignment.stage.job_order
+        if jo:
+            _remember_order(jo)
         entries.append(
             {
                 "id": f"pay-{p.id}",
                 "record_id": p.id,
+                "bill_id": p.bill_id,
                 "entry_type": "payment",
                 "date": str(p.payment_date),
                 "ref_number": p.payment_number,
                 "worker_id": p.worker_id,
                 "worker_name": p.worker.name if p.worker_id else "Internal / Direct",
-                "order_number": p.job_order.order_number if p.job_order_id else None,
+                "order_id": jo.id if jo else None,
+                "order_number": jo.order_number if jo else None,
+                "product_name": jo.product.name if jo and jo.product_id else "",
+                "job_work_mode": jo.job_work_mode if jo else "",
                 "description": (
                     f"{p.term_label or p.get_payment_type_display()}"
                     + (f" ({p.bill.bill_number})" if p.bill_id else " (Advance)")
                 ),
                 "payment_mode": p.payment_mode,
                 "payment_reference": p.payment_reference,
+                "amount": float(p.amount or ZERO),
+                "tds_amount": float(p.tds_amount or ZERO),
                 "credit": 0.0,
                 "debit": float(settled),
                 "sort_key": (str(p.payment_date), 1, p.id),
@@ -1399,6 +1459,57 @@ def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
         running = round(running + e["credit"] - e["debit"], 2)
         e["running_balance"] = running
         del e["sort_key"]
+
+    # Group entries Work-Order-wise with per-order running balances & totals
+    wo_groups = {}
+    for e in entries:
+        oid = e["order_id"]
+        key = oid if oid is not None else "unlinked"
+        if key not in wo_groups:
+            meta = order_meta.get(oid) if oid is not None else None
+            wo_groups[key] = {
+                "order_id": oid,
+                "order_number": meta["order_number"] if meta else (e["order_number"] or "General / Unlinked"),
+                "job_work_mode": meta["job_work_mode"] if meta else "",
+                "product_name": meta["product_name"] if meta else "",
+                "customer_name": meta["customer_name"] if meta else "",
+                "order_date": meta["order_date"] if meta else None,
+                "due_date": meta["due_date"] if meta else None,
+                "order_status": meta["order_status"] if meta else "",
+                "order_status_display": meta["order_status_display"] if meta else "",
+                "workers_set": set(),
+                "total_billed": 0.0,
+                "total_paid": 0.0,
+                "advance_paid": 0.0,
+                "balance_payable": 0.0,
+                "bills_count": 0,
+                "payments_count": 0,
+                "entries": [],
+                "_running": 0.0,
+            }
+        g = wo_groups[key]
+        if e["worker_name"]:
+            g["workers_set"].add(e["worker_name"])
+        g["total_billed"] = round(g["total_billed"] + e["credit"], 2)
+        g["total_paid"] = round(g["total_paid"] + e["debit"], 2)
+        if e["entry_type"] == "bill":
+            g["bills_count"] += 1
+        else:
+            g["payments_count"] += 1
+            if not e["bill_id"]:
+                g["advance_paid"] = round(g["advance_paid"] + e["debit"], 2)
+        g["_running"] = round(g["_running"] + e["credit"] - e["debit"], 2)
+        g["entries"].append({**e, "order_running_balance": g["_running"]})
+
+    work_orders_summary = []
+    for g in wo_groups.values():
+        g["balance_payable"] = round(g["total_billed"] - g["total_paid"], 2)
+        g["workers"] = sorted(g["workers_set"])
+        g["entries_count"] = len(g["entries"])
+        del g["workers_set"]
+        del g["_running"]
+        work_orders_summary.append(g)
+    work_orders_summary.sort(key=lambda x: (x["order_number"] == "General / Unlinked", x["order_number"]), reverse=False)
 
     workers_summary = []
     for s in sorted(worker_map.values(), key=lambda x: x["worker_name"].lower()):
@@ -1419,15 +1530,19 @@ def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
             }
         )
 
+    total_billed = round(sum(w["total_billed"] for w in work_orders_summary), 2)
+    total_paid = round(sum(w["total_paid"] for w in work_orders_summary), 2)
+    advance_paid = round(sum(w["advance_paid"] for w in work_orders_summary), 2)
     totals = {
-        "total_billed": round(sum(w["total_billed"] for w in workers_summary), 2),
-        "total_paid": round(sum(w["total_paid"] for w in workers_summary), 2),
-        "advance_paid": round(sum(w["advance_paid"] for w in workers_summary), 2),
-        "outstanding_balance": round(sum(w["outstanding_balance"] for w in workers_summary), 2),
+        "total_billed": total_billed,
+        "total_paid": total_paid,
+        "advance_paid": advance_paid,
+        "outstanding_balance": round(total_billed - total_paid, 2),
     }
     return {
         "totals": totals,
         "workers": workers_summary,
+        "work_orders": work_orders_summary,
         "entries": entries,
     }
 
