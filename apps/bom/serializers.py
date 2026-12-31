@@ -149,6 +149,8 @@ class BOMItemReadSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     supplier_code = serializers.CharField(source="supplier.supplier_code", read_only=True)
     weight_percentage = serializers.SerializerMethodField()
+    pieces_per_unit = serializers.SerializerMethodField()
+    units_per_1000 = serializers.SerializerMethodField()
 
     class Meta:
         model = BOMItem
@@ -156,7 +158,9 @@ class BOMItemReadSerializer(serializers.ModelSerializer):
             "id",
             "raw_material", "raw_material_name", "raw_material_code", "raw_material_type",
             "supplier", "supplier_name", "supplier_code",
+            "input_qty", "output_pieces", "wastage_percent",
             "weight_grams", "uom", "weight_percentage",
+            "pieces_per_unit", "units_per_1000",
             "remarks",
         ]
 
@@ -168,18 +172,70 @@ class BOMItemReadSerializer(serializers.ModelSerializer):
             return str((obj.weight_grams / total * 100).quantize(Decimal("0.01")))
         return "0.00"
 
+    def get_pieces_per_unit(self, obj) -> str:
+        if obj.weight_grams and obj.weight_grams > 0:
+            return str((Decimal("1") / obj.weight_grams).quantize(Decimal("0.01")))
+        return "0"
+
+    def get_units_per_1000(self, obj) -> str:
+        if obj.weight_grams and obj.weight_grams > 0:
+            return str((obj.weight_grams * Decimal("1000")).quantize(Decimal("0.001")))
+        return "0"
+
 
 class BOMItemWriteSerializer(serializers.Serializer):
     raw_material_id = serializers.IntegerField()
     supplier_id = serializers.IntegerField(required=False, allow_null=True)
-    weight_grams = serializers.DecimalField(max_digits=14, decimal_places=3)
-    uom = serializers.CharField(max_length=10, default="g")
+    input_qty = serializers.DecimalField(max_digits=14, decimal_places=4, required=False)
+    output_pieces = serializers.DecimalField(max_digits=14, decimal_places=4, required=False)
+    wastage_percent = serializers.DecimalField(
+        max_digits=6, decimal_places=2, required=False, default=Decimal("0")
+    )
+    weight_grams = serializers.DecimalField(
+        max_digits=16, decimal_places=6, required=False
+    )
+    uom = serializers.CharField(max_length=10, default="PCS")
     remarks = serializers.CharField(max_length=255, allow_blank=True, default="")
 
-    def validate_weight_grams(self, value):
-        if value <= Decimal("0"):
-            raise serializers.ValidationError("Quantity must be greater than zero.")
-        return value
+    def validate(self, attrs):
+        input_qty = attrs.get("input_qty")
+        output_pieces = attrs.get("output_pieces")
+        wastage = attrs.get("wastage_percent", Decimal("0"))
+        weight = attrs.get("weight_grams")
+
+        if wastage < Decimal("0") or wastage >= Decimal("100"):
+            raise serializers.ValidationError(
+                {"wastage_percent": "Wastage percentage must be between 0 and 99.99%."}
+            )
+
+        if input_qty is not None and output_pieces is not None:
+            if input_qty <= Decimal("0"):
+                raise serializers.ValidationError(
+                    {"input_qty": "Input quantity must be greater than zero."}
+                )
+            if output_pieces <= Decimal("0"):
+                raise serializers.ValidationError(
+                    {"output_pieces": "Output pieces must be greater than zero."}
+                )
+            attrs["weight_grams"] = BOMItem.compute_per_piece(input_qty, output_pieces, wastage)
+        elif weight is not None:
+            if weight <= Decimal("0"):
+                raise serializers.ValidationError(
+                    {"weight_grams": "Quantity must be greater than zero."}
+                )
+            attrs["input_qty"] = weight.quantize(Decimal("0.0001")) if weight >= Decimal("0.0001") else Decimal("1")
+            attrs["output_pieces"] = (
+                Decimal("1")
+                if weight >= Decimal("0.0001")
+                else (Decimal("1") / weight).quantize(Decimal("0.0001"))
+            )
+            attrs["wastage_percent"] = Decimal("0")
+        else:
+            raise serializers.ValidationError(
+                "Provide either (input_qty and output_pieces) or weight_grams."
+            )
+
+        return attrs
 
 
 # ======================================================================

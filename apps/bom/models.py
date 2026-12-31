@@ -373,7 +373,13 @@ class BOM(CompanyAwareModel, BaseModel):
 class BOMItem(CompanyAwareModel, BaseModel):
     """
     One raw-material line in a BOM.
-    weight_grams stores the quantity in the given uom.
+
+    Supports practical yield-based definition (e.g. 1 ROLL -> 300 PCS with 5% wastage)
+    as well as direct per-piece consumption (e.g. 1 PCS Slider -> 1 PC).
+
+    `weight_grams` always stores the exact per-piece consumption in `uom` (6 decimal places)
+    so Job Work Cutting Sheets, Material Issues, and Production scale accurately:
+        weight_grams = (input_qty / output_pieces) * (1 + wastage_percent / 100)
     """
 
     bom = models.ForeignKey(BOM, on_delete=models.CASCADE, related_name="bom_items")
@@ -390,15 +396,33 @@ class BOMItem(CompanyAwareModel, BaseModel):
         blank=True,
         related_name="bom_items",
     )
-    weight_grams = models.DecimalField(
+    input_qty = models.DecimalField(
         max_digits=14,
-        decimal_places=3,
-        help_text="Quantity of this raw material in the specified uom.",
+        decimal_places=4,
+        default=Decimal("1"),
+        help_text="Practical input quantity of this raw material (e.g. 1 ROLL, 1 KG, 1 PCS).",
+    )
+    output_pieces = models.DecimalField(
+        max_digits=14,
+        decimal_places=4,
+        default=Decimal("1"),
+        help_text="Number of finished pieces produced from input_qty (e.g. 308 pcs from 1 ROLL).",
+    )
+    wastage_percent = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Optional cutting/process wastage buffer percentage (e.g. 5.00 for 5%).",
+    )
+    weight_grams = models.DecimalField(
+        max_digits=16,
+        decimal_places=6,
+        help_text="Exact consumption of this raw material per 1 finished piece (in uom).",
     )
     uom = models.CharField(
         max_length=10,
         default="g",
-        help_text="Unit of measure code (e.g. g, kg, pcs, ml).",
+        help_text="Unit of measure code (e.g. ROLL, PCS, KG, MTR, g).",
     )
     remarks = models.CharField(max_length=255, blank=True)
 
@@ -408,7 +432,26 @@ class BOMItem(CompanyAwareModel, BaseModel):
         # Duplicate check enforced in BOMService._validate_bom_lines().
 
     def __str__(self):
-        return f"{self.bom.bom_code} → {self.raw_material.name} ({self.weight_grams} g)"
+        return f"{self.bom.bom_code} → {self.raw_material.name} ({self.input_qty} {self.uom} / {self.output_pieces} pcs)"
+
+    @staticmethod
+    def compute_per_piece(input_qty, output_pieces, wastage_percent=Decimal("0")) -> Decimal:
+        inp = Decimal(str(input_qty))
+        out = Decimal(str(output_pieces))
+        waste = Decimal(str(wastage_percent or 0))
+        if inp <= 0 or out <= 0:
+            raise ValidationError("Input quantity and output pieces must both be greater than zero.")
+        if waste < 0 or waste >= 100:
+            raise ValidationError("Wastage percentage must be between 0 and 99.99%.")
+        factor = Decimal("1") + (waste / Decimal("100"))
+        return ((inp / out) * factor).quantize(Decimal("0.000001"))
+
+    @property
+    def effective_pieces_per_unit(self) -> Decimal:
+        """Net usable finished pieces produced from 1 unit of this raw material (after wastage)."""
+        if not self.weight_grams or self.weight_grams <= 0:
+            return Decimal("0")
+        return (Decimal("1") / self.weight_grams).quantize(Decimal("0.01"))
 
     def clean(self):
         super().clean()
@@ -424,5 +467,14 @@ class BOMItem(CompanyAwareModel, BaseModel):
                     {"raw_material": "Raw material cannot be the same as the finished item."}
                 )
 
+        if self.input_qty is not None and self.input_qty <= 0:
+            raise ValidationError({"input_qty": "Input quantity must be greater than zero."})
+
+        if self.output_pieces is not None and self.output_pieces <= 0:
+            raise ValidationError({"output_pieces": "Output pieces must be greater than zero."})
+
+        if self.wastage_percent is not None and (self.wastage_percent < 0 or self.wastage_percent >= 100):
+            raise ValidationError({"wastage_percent": "Wastage must be between 0 and 99.99%."})
+
         if self.weight_grams is not None and self.weight_grams <= 0:
-            raise ValidationError({"weight_grams": "Weight must be greater than zero."})
+            raise ValidationError({"weight_grams": "Quantity per piece must be greater than zero."})
