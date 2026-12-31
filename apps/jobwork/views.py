@@ -240,7 +240,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
     filterset_fields = [
         "status", "job_work_mode", "warehouse", "department",
         "sales_order", "product", "sales_order_item",
-        "warehouse_status", "manager_status", "is_forced_order",
+        "warehouse_status", "manager_status", "is_forced_order", "is_highlighted",
     ]
     search_fields = [
         "order_number", "sales_order__order_number", "sales_order__customer_po_ref",
@@ -258,6 +258,7 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "update_status": PERM_VIEW,
         "raise_po": PERM_VIEW,
         "direct_pay": PERM_VIEW,
+        "toggle_highlight": PERM_VIEW,
         "create": PERM_ORDER_CREATE,
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
@@ -506,6 +507,39 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         accounts_data["payment"] = JobWorkPaymentSerializer(result["payment"], context={"request": request}).data
         return Response(accounts_data, status=201)
 
+    @action(detail=True, methods=["post"], url_path="toggle-highlight")
+    def toggle_highlight(self, request, pk=None):
+        """
+        Admin-only action to highlight / unhighlight an ongoing job work order
+        (e.g. after in-house work or for priority follow-up).
+        """
+        company = self.get_company()
+        if not is_company_admin(request.user, company):
+            return Response(
+                {"detail": "Only Admin can highlight or unhighlight ongoing job works."},
+                status=403,
+            )
+        order = self.get_object()
+        data = request.data or {}
+        next_val = data.get("is_highlighted")
+        if next_val is None:
+            order.is_highlighted = not order.is_highlighted
+        else:
+            order.is_highlighted = bool(next_val)
+        if "highlight_note" in data:
+            order.highlight_note = str(data.get("highlight_note") or "")[:255]
+        elif not order.is_highlighted:
+            order.highlight_note = ""
+        order.save(update_fields=["is_highlighted", "highlight_note", "updated_at"])
+        svc.log(
+            order,
+            "order_updated",
+            f"Admin {'highlighted' if order.is_highlighted else 'unhighlighted'} ongoing job work."
+            + (f" Note: {order.highlight_note}" if order.highlight_note else ""),
+            request.user,
+        )
+        return self._respond(order.pk)
+
     # ---- stock check (request -> response) ---------------------------
     @action(detail=False, methods=["get"], url_path="stock-check")
     def stock_check(self, request):
@@ -587,6 +621,7 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
     permission_map = {
         "retrieve": PERM_VIEW,
         "list": PERM_VIEW,
+        "prepare_external": PERM_VIEW,
         "partial_update": PERM_ORDER_EDIT,
         "skip": PERM_ORDER_EDIT,
         "unskip": PERM_ORDER_EDIT,
@@ -633,6 +668,19 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
             .get(pk=order_id)
         )
         return Response(JobWorkOrderDetailSerializer(order, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"], url_path="prepare-external")
+    def prepare_external(self, request, pk=None):
+        """
+        Ensures an active stage on an External Job Work Order has an auto-linked
+        assignment to the order's External Warehouse so the user can directly
+        Issue Material DC without a separate 'Assign Worker' step.
+        """
+        stage = self.get_object()
+        assignment = operations.ensure_external_stage_assignment(stage.pk, request.user)
+        resp = self._respond(stage.job_order_id)
+        resp.data["assignment_id"] = assignment.pk
+        return resp
 
     def partial_update(self, request, *args, **kwargs):
         stage = self.get_object()
@@ -1124,6 +1172,7 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 delivery_challan=delivery_challan,
                 force_issue=bool(data.get("force_issue")),
                 force_reason=data.get("force_reason", ""),
+                defer_inventory_update=bool(data.get("defer_inventory_update")),
             )
             return Response(JobWorkIssueSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 

@@ -185,6 +185,102 @@ def cancel_assignment(company, assignment_id, user, reason=""):
 
 
 @transaction.atomic
+def ensure_external_stage_assignment(stage_id, user):
+    """
+    For External Job Work orders, the External Warehouse / Workshop IS the job worker.
+    Returns an existing active assignment on this stage, or automatically creates one
+    linked to the order's External Warehouse so the user can directly Issue Material DC
+    without any separate 'Assign Worker' step.
+    """
+    from ..models import JobWorkType
+
+    stage = (
+        JobWorkStage.objects.select_for_update()
+        .select_related("job_order__warehouse", "job_order__uom", "category", "uom")
+        .get(pk=stage_id)
+    )
+    order = stage.job_order
+    if order.status == JobWorkOrder.STATUS_CANCELLED:
+        raise ValidationError("Cannot issue materials on a cancelled job work order.")
+    if stage.status not in (JobWorkStage.STATUS_READY, JobWorkStage.STATUS_IN_PROGRESS):
+        raise ValidationError(f"Stage '{stage.category.name}' is not active.")
+
+    existing = (
+        stage.assignments.select_related("worker", "job_type__uom", "stage__category", "stage__job_order")
+        .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+        .order_by("id")
+        .first()
+    )
+    if existing:
+        return existing
+
+    company = order.company
+    wh = order.warehouse
+    wh_name = (wh.name if wh else "External Workshop").strip()
+    worker = None
+    if wh:
+        worker = (
+            JobWorker.objects.filter(company=company, is_deleted=False, warehouse=wh)
+            .order_by("id")
+            .first()
+        )
+    if not worker:
+        worker = (
+            JobWorker.objects.filter(company=company, is_deleted=False, name__iexact=wh_name)
+            .order_by("id")
+            .first()
+        )
+        if worker and wh and not worker.warehouse_id:
+            worker.warehouse = wh
+            worker.save(update_fields=["warehouse", "updated_at"])
+    if not worker:
+        worker = JobWorker.objects.create(
+            company=company,
+            warehouse=wh,
+            name=wh_name,
+            contact_person=(wh.contact_person if wh else "")[:150],
+            phone=((wh.phone if wh and wh.phone else "0000000000"))[:20],
+            address=(wh.address if wh else ""),
+            city=(wh.location if wh else "")[:100],
+            created_by=user,
+        )
+    if not worker.categories.filter(pk=stage.category_id).exists():
+        worker.categories.add(stage.category)
+
+    uom_id = stage.uom_id or order.uom_id
+    jtype = (
+        JobWorkType.objects.filter(company=company, category=stage.category, is_active=True, is_deleted=False, uom_id=uom_id)
+        .order_by("id")
+        .first()
+        or JobWorkType.objects.filter(company=company, category=stage.category, is_active=True, is_deleted=False)
+        .order_by("id")
+        .first()
+    )
+    if not jtype:
+        jtype = JobWorkType.objects.create(
+            company=company,
+            category=stage.category,
+            name=f"{stage.category.name} Job Work",
+            code=f"JW-{stage.category.code[:16]}-AUTO",
+            uom_id=uom_id,
+            default_rate=ZERO,
+            created_by=user,
+        )
+
+    qty = stage.planned_qty or order.qty_for_job_work
+    return assign(
+        stage,
+        worker,
+        jtype,
+        qty,
+        None,
+        user,
+        due_date=stage.due_date or order.due_date,
+        notes=f"Auto-linked from External Workshop {wh.code} · {wh.name}" if wh else "Auto-linked External Workshop",
+    )
+
+
+@transaction.atomic
 def issue(
     company,
     assignment,
@@ -202,6 +298,7 @@ def issue(
     delivery_challan=None,
     force_issue=False,
     force_reason="",
+    defer_inventory_update=False,
 ):
     from ..permissions import is_company_admin
 
@@ -218,6 +315,7 @@ def issue(
         raise ValidationError({"delivery_challan": "Selected delivery challan belongs to another company."})
 
     force_issue = bool(force_issue)
+    defer_inventory_update = bool(defer_inventory_update)
     force_reason = (force_reason or "").strip()
     if force_issue and not is_company_admin(user, company):
         raise ValidationError({"force_issue": "Only an admin or super admin can force-issue when stock is unavailable."})
@@ -254,10 +352,15 @@ def issue(
         force_reason=force_reason[:255] if force_issue else "",
         forced_by=user if force_issue else None,
         posted_by=user,
+        defer_inventory_update=defer_inventory_update,
     )
     any_forced_shortage = False
     shortage_notes = []
     for row in normalized:
+        if defer_inventory_update:
+            # Deferred inventory mode: hold stock deduction until challan return / GRN reconciliation.
+            JobWorkIssueLine.objects.create(issue=issue_obj, shortage_qty=ZERO, **row)
+            continue
         stock = (
             Stock.objects.select_for_update()
             .filter(
@@ -1081,6 +1184,8 @@ def record_payment(
         order = JobWorkOrder.objects.filter(company=company, pk=job_order_id).first()
         if not order:
             raise ValidationError({"job_order": "Job work order not found."})
+        if order.job_work_mode == JobWorkOrder.MODE_INTERNAL:
+            raise ValidationError("Payments are only applicable to External Job Work orders.")
 
     term = None
     if payment_term_id:
@@ -1377,6 +1482,8 @@ def raise_jobwork_po(
     )
     if not order:
         raise ValidationError("Job work order not found.")
+    if order.job_work_mode == JobWorkOrder.MODE_INTERNAL:
+        raise ValidationError("PO and payment actions are only applicable to External Job Work orders.")
     if order.status == JobWorkOrder.STATUS_CANCELLED:
         raise ValidationError("Cannot raise a PO for a cancelled job work order.")
 
@@ -1518,6 +1625,8 @@ def admin_direct_pay_order(
     )
     if not order:
         raise ValidationError("Job work order not found.")
+    if order.job_work_mode == JobWorkOrder.MODE_INTERNAL:
+        raise ValidationError("PO and payment actions are only applicable to External Job Work orders.")
     if order.status == JobWorkOrder.STATUS_CANCELLED:
         raise ValidationError("Cannot direct pay a cancelled job work order.")
 

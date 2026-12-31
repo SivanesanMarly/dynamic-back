@@ -1770,5 +1770,91 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(dp2.json()["summary"]["total_paid"], 500.0)
         self.assertEqual(dp2.json()["summary"]["balance_payable"], 0.0)
 
+    def test_prepare_external_internal_payment_block_highlight_and_deferred_issue(self):
+        from apps.inventory.models import Stock
+        from apps.jobwork.models import JobWorker
+
+        self.wh1.warehouse_type = "external"
+        self.wh1.name = "A1 Workshop"
+        self.wh1.phone = "9998887776"
+        self.wh1.save(update_fields=["warehouse_type", "name", "phone"])
+
+        self.client.force_authenticate(self.admin)
+        so, line = self.make_order(D("100"))
+        order_res = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line.id,
+                "job_work_mode": "external",
+                "warehouse": self.wh1.id,
+                "qty_for_job_work": "100",
+                "delivery_mode": "full",
+            },
+        )
+        self.assertEqual(order_res.status_code, 201, order_res.json())
+        order_data = order_res.json()
+        order_id = order_data["id"]
+        stage_id = order_data["stages"][0]["id"]
+
+        # 1. prepare-external auto-creates & interlinks JobWorker to External Warehouse
+        prep = self.post(f"/api/jobwork/stages/{stage_id}/prepare-external/", {})
+        self.assertEqual(prep.status_code, 200, prep.json())
+        assign_id = prep.json()["assignment_id"]
+        self.assertTrue(assign_id)
+        linked_worker = JobWorker.objects.filter(company=self.company, warehouse=self.wh1).first()
+        self.assertIsNotNone(linked_worker)
+        self.assertEqual(linked_worker.name, "A1 Workshop")
+
+        # 2. Deferred inventory issue from user's own (internal) warehouse holds stock deduction
+        self.wh2.warehouse_type = "internal"
+        self.wh2.save(update_fields=["warehouse_type"])
+        stock_before = Stock.objects.filter(
+            company=self.company, warehouse=self.wh2, product=self.raw_product, uom=self.uom
+        ).first()
+        qty_before = stock_before.quantity if stock_before else D("0")
+        issue_res = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": assign_id,
+                "warehouse": self.wh2.id,
+                "defer_inventory_update": True,
+                "lines": [{"product": self.raw_product.id, "uom": self.uom.id, "qty": "25"}],
+            },
+        )
+        self.assertEqual(issue_res.status_code, 201, issue_res.json())
+        self.assertTrue(issue_res.json()["defer_inventory_update"])
+        stock_after = Stock.objects.filter(
+            company=self.company, warehouse=self.wh2, product=self.raw_product, uom=self.uom
+        ).first()
+        self.assertEqual(stock_after.quantity if stock_after else D("0"), qty_before)
+
+        # 3. Admin can highlight / unhighlight ongoing job works
+        hl = self.post(
+            f"/api/jobwork/orders/{order_id}/toggle-highlight/",
+            {"is_highlighted": True, "highlight_note": "Priority after in-house work"},
+        )
+        self.assertEqual(hl.status_code, 200, hl.json())
+        self.assertTrue(hl.json()["is_highlighted"])
+        self.assertEqual(hl.json()["highlight_note"], "Priority after in-house work")
+
+        # 4. Internal Job Work rejects Raise PO & Direct Pay
+        so_int, line_int = self.make_order(D("50"))
+        int_order = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line_int.id,
+                "job_work_mode": "internal",
+                "warehouse": self.wh2.id,
+                "qty_for_job_work": "50",
+                "delivery_mode": "full",
+            },
+        )
+        self.assertEqual(int_order.status_code, 201, int_order.json())
+        int_id = int_order.json()["id"]
+        po_int = self.post(f"/api/jobwork/orders/{int_id}/raise-po/", {"quantity": "50", "rate": "5"})
+        self.assertEqual(po_int.status_code, 400)
+        dp_int = self.post(f"/api/jobwork/orders/{int_id}/direct-pay/", {"amount": "250"})
+        self.assertEqual(dp_int.status_code, 400)
+
 
 

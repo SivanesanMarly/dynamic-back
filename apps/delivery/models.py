@@ -123,7 +123,13 @@ class CustomerDeliveryChallan(CompanyAwareModel, BaseModel):
     customer_name         = models.CharField(max_length=255, blank=True)
     delivery_address_text = models.TextField(blank=True)
 
+    DISPATCH_TYPE_CHOICES = [
+        ("own",     "Own"),
+        ("outside", "Outside"),
+    ]
+
     status         = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft")
+    dispatch_type  = models.CharField(max_length=20, choices=DISPATCH_TYPE_CHOICES, default="own")
     transport_name = models.CharField(max_length=100, blank=True)
     lr_number      = models.CharField(max_length=50, blank=True)
     driver_name    = models.CharField(max_length=100, blank=True)

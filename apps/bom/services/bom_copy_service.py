@@ -144,11 +144,6 @@ class BOMCopyService:
         except Product.DoesNotExist:
             raise ValidationError(f"Product ID {target_item_id} not found.")
 
-        if target_item.product_type not in FINISHED_TYPES:
-            raise ValidationError(
-                f"Target item '{target_item.name}' must be finished or semi-finished."
-            )
-
         if target_item.pk == source.item_id:
             raise ValidationError(
                 "Source and target items are the same. Use duplicate_bom instead."
