@@ -200,7 +200,7 @@ class CustomerDeliveryChallanSerializer(serializers.ModelSerializer):
             "department", "department_name",
             "customer", "customer_code", "customer_name",
             "delivery_address", "delivery_address_detail", "delivery_address_text",
-            "status",
+            "status", "dispatch_type",
             "transport_name", "lr_number", "driver_name", "mbl_number",
             "remarks",
             "sales_invoice", "sales_invoice_number", "sales_invoice_date", "invoice_status",
@@ -257,6 +257,7 @@ class CustomerDeliveryChallanWriteSerializer(serializers.ModelSerializer):
         fields = [
             "dc_date", "warehouse", "department",
             "customer", "delivery_address",
+            "dispatch_type",
             "transport_name", "lr_number", "driver_name", "mbl_number",
             "remarks", "items",
         ]

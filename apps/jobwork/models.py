@@ -132,6 +132,14 @@ class JobWorker(CompanyAwareModel, BaseModel):
         related_name="workers",
         help_text="Categories this worker is able to do.",
     )
+    warehouse = models.ForeignKey(
+        Warehouse,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="linked_job_workers",
+        help_text="Interlinked External Warehouse (Workshop) for this job worker.",
+    )
     remarks = models.TextField(blank=True)
 
     class Meta:
@@ -413,6 +421,12 @@ class JobWorkOrder(CompanyAwareModel, BaseModel):
     )
     forced_at = models.DateTimeField(null=True, blank=True)
 
+    is_highlighted = models.BooleanField(
+        default=False, db_index=True,
+        help_text="Highlighted by Admin to track priority / ongoing job works.",
+    )
+    highlight_note = models.CharField(max_length=255, blank=True)
+
     migrated_from_order = models.ForeignKey(
         "self", null=True, blank=True,
         on_delete=models.SET_NULL, related_name="migrated_orders",
@@ -677,6 +691,11 @@ class JobWorkIssue(CompanyAwareModel, BaseModel):
         related_name="posted_jobwork_issues",
     )
     posted_at = models.DateTimeField(null=True, blank=True)
+    defer_inventory_update = models.BooleanField(
+        default=False,
+        help_text="If True, stock adjustment is held until challan return / receipt reconciliation.",
+    )
+    inventory_reconciled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "jobwork_issues"

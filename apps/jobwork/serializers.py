@@ -204,6 +204,7 @@ class JobWorkIssueSerializer(serializers.ModelSerializer):
             "transport_name", "lr_number", "vehicle_number", "driver_name",
             "delivery_challan", "delivery_challan_number",
             "is_forced", "force_reason", "forced_by_name",
+            "defer_inventory_update", "inventory_reconciled_at",
             "remarks", "posted_by_name", "posted_at", "lines",
             "created_at",
         ]
@@ -682,6 +683,8 @@ class JobWorkerSerializer(CompanyCheckedSerializer):
         many=True, queryset=JobWorkCategory.objects.all(), required=False
     )
     category_names = serializers.SerializerMethodField()
+    warehouse_code = serializers.CharField(source="warehouse.code", read_only=True, default=None)
+    warehouse_name = serializers.CharField(source="warehouse.name", read_only=True, default=None)
     company_checked_fields = ("categories",)
 
     class Meta:
@@ -692,10 +695,11 @@ class JobWorkerSerializer(CompanyCheckedSerializer):
             "address", "city", "state", "pincode",
             "gst_number", "pan_number",
             "bank_name", "bank_account_number", "bank_ifsc",
+            "warehouse", "warehouse_code", "warehouse_name",
             "categories", "category_names", "remarks",
             "is_active", "created_at", "updated_at",
         ]
-        read_only_fields = ["worker_code", "created_at", "updated_at"]
+        read_only_fields = ["worker_code", "warehouse_code", "warehouse_name", "created_at", "updated_at"]
         validators = []
 
     def get_category_names(self, obj):
@@ -958,6 +962,7 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "manager_status", "manager_status_display", "manager_status_note",
             "manager_updated_by_name", "manager_updated_at",
             "is_forced_order", "force_reason", "forced_by_name", "forced_at",
+            "is_highlighted", "highlight_note",
             "migrated_from_order", "migrated_from_order_number",
             "migrated_from_mode", "migrated_from_mode_display",
             "migrated_at", "migrated_by_name", "migration_reason",

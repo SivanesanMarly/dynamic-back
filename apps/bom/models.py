@@ -109,7 +109,6 @@ class ItemVariant(CompanyAwareModel, BaseModel):
         Product,
         on_delete=models.PROTECT,
         related_name="variants",
-        limit_choices_to={"product_type__in": list(FINISHED_TYPES)},
     )
     variant_code = models.CharField(
         max_length=60,
@@ -143,10 +142,6 @@ class ItemVariant(CompanyAwareModel, BaseModel):
 
     def clean(self):
         super().clean()
-        if self.product_id and self.product.product_type not in FINISHED_TYPES:
-            raise ValidationError(
-                {"product": "Only finished or semi-finished products can have variants."}
-            )
 
     def generate_name(self) -> str:
         """
@@ -252,7 +247,6 @@ class BOM(CompanyAwareModel, BaseModel):
         Product,
         on_delete=models.PROTECT,
         related_name="boms",
-        limit_choices_to={"product_type__in": list(FINISHED_TYPES)},
     )
     item_variant = models.ForeignKey(
         ItemVariant,
@@ -298,11 +292,6 @@ class BOM(CompanyAwareModel, BaseModel):
 
     def clean(self):
         super().clean()
-
-        if self.item_id and self.item.product_type not in FINISHED_TYPES:
-            raise ValidationError(
-                {"item": "BOM item must be finished or semi-finished."}
-            )
 
         if self.item_variant_id and self.item_id:
             if self.item_variant.product_id != self.item_id:
@@ -387,7 +376,6 @@ class BOMItem(CompanyAwareModel, BaseModel):
         Product,
         on_delete=models.PROTECT,
         related_name="used_in_boms",
-        limit_choices_to={"product_type__in": list(RAW_TYPES)},
     )
     supplier = models.ForeignKey(
         Supplier,
@@ -456,15 +444,10 @@ class BOMItem(CompanyAwareModel, BaseModel):
     def clean(self):
         super().clean()
 
-        if self.raw_material_id and self.raw_material.product_type not in RAW_TYPES:
-            raise ValidationError(
-                {"raw_material": "Raw material must be raw, semi-finished, or packing."}
-            )
-
         if self.bom_id and self.raw_material_id:
             if self.raw_material_id == self.bom.item_id:
                 raise ValidationError(
-                    {"raw_material": "Raw material cannot be the same as the finished item."}
+                    {"raw_material": "Component material cannot be the same as the BOM target item."}
                 )
 
         if self.input_qty is not None and self.input_qty <= 0:

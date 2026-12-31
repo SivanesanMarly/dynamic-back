@@ -254,10 +254,6 @@ class BOMService:
             item = Product.objects.get(pk=item_id, company=company, is_deleted=False)
         except Product.DoesNotExist:
             raise ValidationError(f"Product ID {item_id} not found.")
-        if item.product_type not in FINISHED_TYPES:
-            raise ValidationError(
-                f"'{item.name}' must be a finished or semi-finished product."
-            )
         return item
 
     @staticmethod
@@ -295,11 +291,11 @@ class BOMService:
     @staticmethod
     def _validate_bom_lines(bom_lines: list[dict], finished_item: Product, company) -> None:
         if not bom_lines:
-            raise ValidationError("BOM must contain at least one raw material.")
+            raise ValidationError("BOM must contain at least one component material.")
 
         rm_ids = [d["raw_material_id"] for d in bom_lines]
         if len(rm_ids) != len(set(rm_ids)):
-            raise ValidationError("Duplicate raw materials in BOM lines.")
+            raise ValidationError("Duplicate component materials in BOM lines.")
 
         products = {
             p.pk: p
@@ -317,15 +313,9 @@ class BOMService:
 
             rm = products[rm_id]
 
-            if rm.product_type not in RAW_TYPES:
-                raise ValidationError(
-                    f"'{rm.name}' must be raw, semi-finished, or packing "
-                    f"(current type: {rm.product_type})."
-                )
-
             if rm.pk == finished_item.pk:
                 raise ValidationError(
-                    f"Raw material '{rm.name}' cannot be the same as the finished item."
+                    f"Component '{rm.name}' cannot be the same as the BOM target item."
                 )
 
             if weight <= 0:

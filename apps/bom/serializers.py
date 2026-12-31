@@ -119,10 +119,6 @@ class ItemVariantWriteSerializer(serializers.ModelSerializer):
         ]
 
     def validate_product(self, product):
-        if product.product_type not in ("finished", "semi"):
-            raise serializers.ValidationError(
-                "Only finished or semi-finished products can have variants."
-            )
         return product
 
     def validate_attribute_values(self, values):
