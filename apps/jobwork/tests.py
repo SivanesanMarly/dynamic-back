@@ -1497,3 +1497,140 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(ledger["totals"]["outstanding_balance"], 300.0)
         self.assertEqual(len(ledger["entries"]), 3)
 
+    def test_sales_order_one_step_allocation_damaged_missing_and_client_privacy(self):
+        # Create Warehouse Manager, In-House Manager, Sales user, and Accounts user
+        wh_mgr = User.objects.create_user("wh_mgr", password="x")
+        wh_mgr.companies.add(self.company)
+        wh_role = Role.objects.create(name="warehouse", company=self.company)
+        UserRole.objects.create(user=wh_mgr, role=wh_role)
+
+        inhouse_mgr = User.objects.create_user("inhouse_mgr", password="x")
+        inhouse_mgr.companies.add(self.company)
+        mgr_role = Role.objects.create(name="jobwork", company=self.company)
+        UserRole.objects.create(user=inhouse_mgr, role=mgr_role)
+
+        sales_user = User.objects.create_user("sales_exec", password="x")
+        sales_user.companies.add(self.company)
+        sales_role = Role.objects.create(name="sales", company=self.company)
+        UserRole.objects.create(user=sales_user, role=sales_role)
+
+        accounts_user = User.objects.create_user("acct_exec", password="x")
+        accounts_user.companies.add(self.company)
+        acct_role = Role.objects.create(name="accounts", company=self.company)
+        UserRole.objects.create(user=accounts_user, role=acct_role)
+
+        # 1. Admin checks Sales Order and in ONE step creates Job Work Order + allocates Job Worker + WH & In-House Managers
+        self.client.force_authenticate(self.admin)
+        so2, line2 = self.make_order(D("100"))
+        created = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line2.id,
+                "qty_for_job_work": "100",
+                "delivery_mode": "full",
+                "warehouse_members": [wh_mgr.id],
+                "manager_members": [inhouse_mgr.id],
+                "initial_worker": self.worker["id"],
+                "initial_job_type": self.jtype["id"],
+                "initial_rate": "5.00",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.json())
+        order_data = created.json()
+        self.assertEqual(order_data["customer_name"], "Acme")
+        self.assertEqual(order_data["customer_po_ref"], "PO-77")
+        weaving_stage = self.stage(order_data, "WEAVING")
+        self.assertEqual(len(weaving_stage["assignments"]), 1)
+        assign = weaving_stage["assignments"][0]
+        self.assertEqual(D(assign["assigned_qty"]), D("100"))
+        self.assertEqual(D(assign["rate"]), D("5.00"))
+
+        # 2. Client Privacy: Warehouse Manager & In-House Manager NEVER see customer_name or Customer/Sales APIs
+        for mgr in (wh_mgr, inhouse_mgr):
+            self.client.force_authenticate(mgr)
+            st = self.client.get("/api/jobwork/status/", **self.H).json()
+            self.assertFalse(st["can_view_client_details"])
+            od = self.client.get(f"/api/jobwork/orders/{order_data['id']}/", **self.H).json()
+            self.assertEqual(od["customer_name"], "")
+            self.assertEqual(od["customer_po_ref"], "")
+            assigns = self.client.get(f"/api/jobwork/operations/assignments/?order={order_data['id']}", **self.H).json()
+            self.assertEqual(assigns[0]["customer_name"], "")
+            self.assertEqual(self.client.get("/api/customers/customers/", **self.H).status_code, 403)
+            self.assertEqual(self.client.get("/api/customers/customers/minimal/", **self.H).status_code, 403)
+            self.assertEqual(self.client.get("/api/sales/sales-orders/", **self.H).status_code, 403)
+
+        # Sales & Accounts CAN view customer & sales endpoints
+        for client_user in (sales_user, accounts_user):
+            self.client.force_authenticate(client_user)
+            self.assertEqual(self.client.get("/api/customers/customers/minimal/", **self.H).status_code, 200)
+            self.assertEqual(self.client.get("/api/sales/sales-orders/", **self.H).status_code, 200)
+
+        # 3. Warehouse Manager issues raw materials based on BOM -> Outward DC generated
+        self.client.force_authenticate(wh_mgr)
+        iss = self.post(
+            "/api/jobwork/operations/issues/",
+            {
+                "assignment": assign["id"],
+                "warehouse": self.wh1.id,
+                "lines": [
+                    {
+                        "product": self.raw_product.id,
+                        "uom": self.roll_uom.id,
+                        "qty": "10",
+                        "rolls_issued": "10",
+                        "deduction_rate": "0",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(iss.status_code, 201, iss.json())
+        self.assertTrue(iss.json()["issue_number"].startswith("JWI-"))
+
+        # 4. In-House Manager receives out-product: 85 Good + 10 Damaged (₹2/pc = ₹20) + 5 Missing (₹5/pc = ₹25) = 100 accounted
+        self.client.force_authenticate(inhouse_mgr)
+        rec = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign["id"],
+                "warehouse": self.wh2.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "85",
+                "damaged_qty": "10",
+                "missing_qty": "5",
+                "damage_deduction_rate": "2",
+                "missing_deduction_rate": "5",
+                "damage_notes": "10 broken sliders, 5 short return",
+                "rolls_used": "10",
+            },
+        )
+        self.assertEqual(rec.status_code, 201, rec.json())
+        rd = rec.json()
+        self.assertEqual(D(rd["good_qty"]), D("85"))
+        self.assertEqual(D(rd["damaged_qty"]), D("10"))
+        self.assertEqual(D(rd["missing_qty"]), D("5"))
+        # Good stock increased ONLY by 85
+        self.assertEqual(Stock.objects.get(warehouse=self.wh2, product=self.product).quantity, D("85"))
+        # Assignment is now fully received (85 + 10 + 5 = 100)
+        a_after = self.client.get(f"/api/jobwork/operations/assignments/?order={order_data['id']}", **self.H).json()[0]
+        self.assertEqual(a_after["status"], "received")
+        self.assertEqual(D(a_after["pending_qty"]), D("0"))
+
+        # 5. Admin creates Worker Bill -> Gross = 85 × ₹5 = ₹425, Deductions = ₹20 + ₹25 = ₹45, Payable = ₹380
+        self.client.force_authenticate(self.admin)
+        bill_res = self.post(
+            "/api/jobwork/operations/bills/",
+            {
+                "worker": self.worker["id"],
+                "receipt_ids": [rd["id"]],
+            },
+        )
+        self.assertEqual(bill_res.status_code, 201, bill_res.json())
+        bd = bill_res.json()
+        self.assertEqual(D(bd["gross_amount"]), D("425"))
+        self.assertEqual(D(bd["deduction_amount"]), D("45"))
+        self.assertEqual(D(bd["payable_amount"]), D("380"))
+        self.assertEqual(D(bd["lines"][0]["damaged_qty"]), D("10"))
+        self.assertEqual(D(bd["lines"][0]["missing_qty"]), D("5"))
+
+

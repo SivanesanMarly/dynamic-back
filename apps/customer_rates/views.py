@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 
 from apps.companies.views import CompanyScopedViewSet
+from apps.core.client_access import require_client_details_access
 from .models import CustomerRateMaster
 from .serializers import CustomerRateMasterSerializer
 
@@ -40,6 +41,7 @@ class CustomerRateMasterViewSet(CompanyScopedViewSet):
     ordering_fields = ["customer__name", "product__name", "effective_date", "rate"]
 
     def get_queryset(self):
+        require_client_details_access(self.request, getattr(self.request, "company", None))
         qs = super().get_queryset()
         params = self.request.query_params
 
@@ -65,6 +67,7 @@ class CustomerRateMasterViewSet(CompanyScopedViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         company = self.get_company()
+        require_client_details_access(self.request, company)
         new_rate = serializer.save(company=company, created_by=self.request.user)
 
         if self.request.data.get("deactivate_existing"):
@@ -75,6 +78,7 @@ class CustomerRateMasterViewSet(CompanyScopedViewSet):
             ).update(expiry_date=close_date)
 
     def perform_update(self, serializer):
+        require_client_details_access(self.request, self.get_company())
         serializer.save(updated_by=self.request.user)
 
     @action(detail=False, methods=["get"], url_path="active-rates")
@@ -82,6 +86,8 @@ class CustomerRateMasterViewSet(CompanyScopedViewSet):
         """
         GET /api/customer-rates/rates/active-rates/?customer=<id>&product=<id>[&exclude=<id>]
         """
+        company = self.get_company()
+        require_client_details_access(request, company)
         customer_id = request.query_params.get("customer")
         product_id = request.query_params.get("product")
 
@@ -89,7 +95,6 @@ class CustomerRateMasterViewSet(CompanyScopedViewSet):
             return Response({"detail": "customer and product query params are required."}, status=400)
 
         today = timezone.now().date()
-        company = self.get_company()
         exclude_pk = request.query_params.get("exclude") or None
 
         qs = _active_qs(company, customer_id, product_id, today, exclude_pk=exclude_pk).select_related(

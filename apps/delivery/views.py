@@ -176,8 +176,12 @@ class CustomerDeliveryChallanViewSet(viewsets.ModelViewSet):
         return CustomerDeliveryChallanSerializer
 
     def get_queryset(self):
+        from apps.core.client_access import require_client_details_access
+
+        company = _company(self.request)
+        require_client_details_access(self.request, company)
         qs = CustomerDeliveryChallan.objects.filter(
-            company=_company(self.request)
+            company=company
         ).select_related(
             "warehouse", "department", "customer", "delivery_address",
             "created_by", "dispatched_by", "sales_invoice"

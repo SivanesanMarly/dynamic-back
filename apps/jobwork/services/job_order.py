@@ -181,6 +181,8 @@ def create_job_order(
     due_date=None, remarks="", stages=None,
     order_date=None, assigned_member_ids=None,
     warehouse_member_ids=None, manager_member_ids=None,
+    initial_worker_id=None, initial_job_type_id=None,
+    initial_rate=None, initial_assignment_notes="",
     force_order=False, force_reason="",
 ):
     from django.contrib.auth import get_user_model
@@ -389,6 +391,31 @@ def create_job_order(
         f"{qty_job} {default_uom.code} for job work, {qty_stock} {default_uom.code} from stock.{forced_tag}",
         user,
     )
+
+    if initial_worker_id and initial_job_type_id:
+        from ..models import JobWorker, JobWorkType
+        from . import operations as ops
+
+        first_ready = order.stages.filter(status=S.STATUS_READY).order_by("sequence", "id").first()
+        if first_ready:
+            worker = JobWorker.objects.filter(company=company, pk=initial_worker_id, is_active=True).first()
+            job_type = JobWorkType.objects.filter(company=company, pk=initial_job_type_id, is_active=True).first()
+            if not worker:
+                raise ValidationError({"initial_worker": "Selected job worker not found or inactive."})
+            if not job_type:
+                raise ValidationError({"initial_job_type": "Selected job work type not found or inactive."})
+            ops.assign(
+                first_ready,
+                worker,
+                job_type,
+                first_ready.planned_qty or order.qty_for_job_work,
+                initial_rate,
+                user,
+                due_date=first_ready.due_date or order.due_date,
+                notes=initial_assignment_notes or "",
+                assigned_date=order.order_date,
+            )
+
     return order
 
 

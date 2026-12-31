@@ -361,7 +361,8 @@ def _reconcile_assignment_shortages(assignment, latest_receipt):
     the assignment becomes fully received (or when cumulative rolls/pullers
     tracked on completed receipts fall short of cumulative issued quantities).
     """
-    # Clear any unbilled, non-waived prior auto-shortages on this assignment before recomputing.
+    # Clear any unbilled, non-waived prior auto-material shortages (Rolls/Pullers) on this assignment
+    # while preserving explicit Damaged / Missing output deductions recorded on receipts.
     billed_receipt_ids = set(
         JobWorkBillLine.objects.filter(
             assignment=assignment,
@@ -369,7 +370,9 @@ def _reconcile_assignment_shortages(assignment, latest_receipt):
         .exclude(bill__status=JobWorkBill.STATUS_CANCELLED)
         .values_list("receipt_id", flat=True)
     )
-    assignment.shortages.filter(is_waived=False).exclude(receipt_id__in=billed_receipt_ids).delete()
+    assignment.shortages.filter(is_waived=False).filter(
+        Q(material_name__endswith="(Rolls)") | Q(material_name__endswith="(Pullers)")
+    ).exclude(receipt_id__in=billed_receipt_ids).delete()
 
     # Aggregate total rolls and pullers issued & used across the whole assignment.
     issue_lines = list(
@@ -457,30 +460,62 @@ def receive(
     user,
     receipt_date,
     remarks="",
+    *,
+    damaged_qty=0,
+    missing_qty=0,
+    damage_deduction_rate=0,
+    missing_deduction_rate=0,
+    damage_notes="",
 ):
+    from rest_framework.exceptions import PermissionDenied
+    from ..permissions import can_receive_jobwork_output
+
     assignment = (
         JobWorkAssignment.objects.select_for_update()
         .select_related("stage__job_order", "stage__category", "worker")
         .get(pk=assignment.pk)
     )
+    if not can_receive_jobwork_output(user, company, assignment.stage.job_order):
+        raise PermissionDenied(
+            "Only an In-House Manager, allocated Warehouse Manager, or Admin can receive out-product."
+        )
+
     good_qty = _decimal(good_qty, "good_qty")
     waste_qty = _decimal(waste_qty, "waste_qty")
     rejected_qty = _decimal(rejected_qty, "rejected_qty")
+    damaged_qty = _decimal(damaged_qty, "damaged_qty")
+    missing_qty = _decimal(missing_qty, "missing_qty")
+    damage_deduction_rate = _decimal(damage_deduction_rate, "damage_deduction_rate")
+    missing_deduction_rate = _decimal(missing_deduction_rate, "missing_deduction_rate")
     rolls_used = _decimal(rolls_used, "rolls_used")
     pullers_used = _decimal(pullers_used, "pullers_used")
 
-    if good_qty + waste_qty + rejected_qty <= ZERO:
-        raise ValidationError({"good_qty": "Enter at least one positive quantity (good, waste, or rejected)."})
+    if good_qty + waste_qty + rejected_qty + damaged_qty + missing_qty <= ZERO:
+        raise ValidationError(
+            {"good_qty": "Enter at least one positive quantity (good, damaged, missing, waste, or rejected)."}
+        )
     if assignment.stage.job_order.company_id != company.id or assignment.status == "cancelled":
         raise ValidationError("Invalid or cancelled assignment.")
     if assignment.status == JobWorkAssignment.STATUS_RECEIVED:
         raise ValidationError("This assignment is already fully received.")
 
-    already = assignment.receipts.aggregate(total=Sum("good_qty"))["total"] or ZERO
-    if already + good_qty > assignment.assigned_qty:
-        remaining = max(ZERO, assignment.assigned_qty - already)
+    prev = assignment.receipts.aggregate(
+        good=Sum("good_qty"),
+        damaged=Sum("damaged_qty"),
+        missing=Sum("missing_qty"),
+    )
+    already_good = prev["good"] or ZERO
+    already_accounted = already_good + (prev["damaged"] or ZERO) + (prev["missing"] or ZERO)
+    this_accounted = good_qty + damaged_qty + missing_qty
+
+    if already_accounted + this_accounted > assignment.assigned_qty:
+        remaining = max(ZERO, assignment.assigned_qty - already_accounted)
         raise ValidationError(
-            {"good_qty": f"Received quantity cannot exceed remaining assigned quantity ({remaining})."}
+            {
+                "good_qty": (
+                    f"Good + Damaged + Missing ({this_accounted}) cannot exceed remaining assigned quantity ({remaining})."
+                )
+            }
         )
 
     receipt = JobWorkStageReceipt.objects.create(
@@ -492,6 +527,11 @@ def receive(
         good_qty=good_qty,
         waste_qty=waste_qty,
         rejected_qty=rejected_qty,
+        damaged_qty=damaged_qty,
+        missing_qty=missing_qty,
+        damage_deduction_rate=damage_deduction_rate,
+        missing_deduction_rate=missing_deduction_rate,
+        damage_notes=(damage_notes or "")[:255],
         rolls_used=rolls_used,
         pullers_used=pullers_used,
         receipt_date=receipt_date,
@@ -520,10 +560,38 @@ def receive(
             created_by=user,
         )
 
-    received = already + good_qty
+    # Record Damaged & Missing deductions directly into JobWorkShortage so Bill Passing
+    # automatically computes Net Payable = (Good Qty × Rate) − (Material Shortages + Damaged/Missing Deductions).
+    s_date = receipt.receipt_date or timezone.localdate()
+    if damaged_qty > ZERO and damage_deduction_rate > ZERO:
+        JobWorkShortage.objects.create(
+            assignment=assignment,
+            receipt=receipt,
+            shortage_date=s_date,
+            material_name=f"{output_product.name} (Damaged Output)",
+            issued_qty=assignment.assigned_qty,
+            used_qty=good_qty,
+            shortage_qty=damaged_qty,
+            deduction_rate=damage_deduction_rate,
+            deduction_amount=damaged_qty * damage_deduction_rate,
+        )
+    if missing_qty > ZERO and missing_deduction_rate > ZERO:
+        JobWorkShortage.objects.create(
+            assignment=assignment,
+            receipt=receipt,
+            shortage_date=s_date,
+            material_name=f"{output_product.name} (Missing / Short Return)",
+            issued_qty=assignment.assigned_qty,
+            used_qty=good_qty,
+            shortage_qty=missing_qty,
+            deduction_rate=missing_deduction_rate,
+            deduction_amount=missing_qty * missing_deduction_rate,
+        )
+
+    total_accounted = already_accounted + this_accounted
     assignment.status = (
         JobWorkAssignment.STATUS_RECEIVED
-        if received >= assignment.assigned_qty
+        if total_accounted >= assignment.assigned_qty
         else JobWorkAssignment.STATUS_PARTIAL
     )
     assignment.save(update_fields=["status", "updated_at"])
@@ -552,6 +620,8 @@ def receive(
         assignment.stage.job_order,
         "material_received",
         f"{receipt.receipt_number}: {good_qty} good"
+        + (f", {damaged_qty} damaged" if damaged_qty > ZERO else "")
+        + (f", {missing_qty} missing" if missing_qty > ZERO else "")
         + (f", {waste_qty} waste" if waste_qty > ZERO else "")
         + (f", {rejected_qty} rejected" if rejected_qty > ZERO else "")
         + f" received from {assignment.worker.name}.",
@@ -1280,13 +1350,17 @@ def get_order_accounts(order):
     }
 
 
-def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
+def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None, user=None):
     """
     Party-wise & Work-Order-wise Accounts Ledger for Job Work:
     - Summaries per worker (Total Billed, Advances, Installments Paid, Outstanding Balance)
     - Work-Order-wise grouped statements (click a work order to see its full bill & payment division)
     - Chronological Debit/Credit statement (Bills vs Multi-Term Payments with running balance)
     """
+    from apps.core.client_access import can_view_client_details
+
+    show_client = True if user is None else can_view_client_details(user, company)
+
     bills_qs = (
         JobWorkBill.objects.filter(company=company)
         .exclude(status__in=[JobWorkBill.STATUS_CANCELLED, JobWorkBill.STATUS_DRAFT])
@@ -1346,11 +1420,13 @@ def get_worker_ledger(company, *, worker_id=None, date_from=None, date_to=None):
     def _remember_order(o):
         if not o or o.id in order_meta:
             return
-        customer = (
-            o.sales_order.customer.name
-            if o.sales_order_id and o.sales_order.customer_id
-            else "Direct / Force Order"
-        )
+        customer = ""
+        if show_client:
+            customer = (
+                o.sales_order.customer.name
+                if o.sales_order_id and o.sales_order.customer_id
+                else "Direct / Force Order"
+            )
         order_meta[o.id] = {
             "order_id": o.id,
             "order_number": o.order_number,
@@ -1673,13 +1749,17 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None, jo
         good=Sum("good_qty"),
         waste=Sum("waste_qty"),
         rejected=Sum("rejected_qty"),
+        damaged=Sum("damaged_qty"),
+        missing=Sum("missing_qty"),
     )
     total_good = receipt_agg["good"] or ZERO
     total_waste = receipt_agg["waste"] or ZERO
     total_rejected = receipt_agg["rejected"] or ZERO
-    pending_receipt_qty = max(ZERO, total_assigned - total_good)
+    total_damaged = receipt_agg["damaged"] or ZERO
+    total_missing = receipt_agg["missing"] or ZERO
+    pending_receipt_qty = max(ZERO, total_assigned - total_good - total_damaged - total_missing)
 
-    total_output = total_good + total_waste + total_rejected
+    total_output = total_good + total_waste + total_rejected + total_damaged + total_missing
     overall_yield_pct = round(float((total_good / total_output) * 100), 2) if total_output > ZERO else 100.0
 
     unbilled_receipts_count = receipts_qs.exclude(
@@ -1924,6 +2004,8 @@ def get_dashboard_analytics(company, user=None, date_from=None, date_to=None, jo
             "total_good_qty": total_good,
             "total_waste_qty": total_waste,
             "total_rejected_qty": total_rejected,
+            "total_damaged_qty": total_damaged,
+            "total_missing_qty": total_missing,
             "overall_yield_percent": overall_yield_pct,
             "unbilled_receipts_count": unbilled_receipts_count,
             "draft_bills_payable": draft_bills_payable,

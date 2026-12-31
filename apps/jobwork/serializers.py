@@ -20,6 +20,15 @@ def _op_user_name(user):
     return user.get_full_name() or user.username
 
 
+def _can_see_client(serializer, company=None):
+    request = serializer.context.get("request")
+    if not request or not getattr(request, "user", None):
+        return False
+    from apps.core.client_access import can_view_client_details
+
+    return can_view_client_details(request.user, getattr(request, "company", None) or company)
+
+
 class JobWorkAssignmentSerializer(serializers.ModelSerializer):
     worker_name = serializers.CharField(source="worker.name", read_only=True)
     worker_code = serializers.CharField(source="worker.worker_code", read_only=True)
@@ -44,10 +53,14 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
     order_warehouse_type = serializers.SerializerMethodField()
     is_forced_order = serializers.BooleanField(source="stage.job_order.is_forced_order", read_only=True)
     received_qty = serializers.SerializerMethodField()
+    damaged_qty = serializers.SerializerMethodField()
+    missing_qty = serializers.SerializerMethodField()
     pending_qty = serializers.SerializerMethodField()
     issues_count = serializers.SerializerMethodField()
+    issue_dcs = serializers.SerializerMethodField()
     receipts_count = serializers.SerializerMethodField()
     estimated_cost = serializers.SerializerMethodField()
+    can_receive_output = serializers.SerializerMethodField()
 
     class Meta:
         model = JobWorkAssignment
@@ -60,9 +73,9 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
             "order_uom_id", "order_uom_code",
             "worker", "worker_name", "worker_code", "worker_phone",
             "job_type", "job_type_name", "job_type_code", "uom_code",
-            "assigned_qty", "received_qty", "pending_qty",
+            "assigned_qty", "received_qty", "damaged_qty", "missing_qty", "pending_qty",
             "rate", "estimated_cost", "status", "assigned_date", "due_date", "notes",
-            "issues_count", "receipts_count",
+            "issues_count", "issue_dcs", "receipts_count", "can_receive_output",
             "cancelled_at", "cancel_reason",
             "created_at", "updated_at",
         ]
@@ -81,26 +94,59 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
         return wh.warehouse_type if wh else None
 
     def get_customer_name(self, obj):
+        if not _can_see_client(self, obj.stage.job_order.company):
+            return ""
         so = obj.stage.job_order.sales_order
         return so.customer.name if so and so.customer_id else "Direct / Force Order"
 
-    def _received(self, obj):
+    def _receipt_sums(self, obj):
         if hasattr(obj, "_prefetched_objects_cache") and "receipts" in obj._prefetched_objects_cache:
-            return sum((r.good_qty for r in obj.receipts.all()), 0)
+            recs = list(obj.receipts.all())
+            return (
+                sum((r.good_qty for r in recs), 0),
+                sum((r.damaged_qty for r in recs), 0),
+                sum((r.missing_qty for r in recs), 0),
+            )
         from django.db.models import Sum
-        return obj.receipts.aggregate(total=Sum("good_qty"))["total"] or 0
+
+        agg = obj.receipts.aggregate(
+            g=Sum("good_qty"), d=Sum("damaged_qty"), m=Sum("missing_qty")
+        )
+        return agg["g"] or 0, agg["d"] or 0, agg["m"] or 0
 
     def get_received_qty(self, obj):
-        return self._received(obj)
+        return self._receipt_sums(obj)[0]
+
+    def get_damaged_qty(self, obj):
+        return self._receipt_sums(obj)[1]
+
+    def get_missing_qty(self, obj):
+        return self._receipt_sums(obj)[2]
 
     def get_pending_qty(self, obj):
-        rem = obj.assigned_qty - self._received(obj)
+        g, d, m = self._receipt_sums(obj)
+        rem = obj.assigned_qty - (g + d + m)
         return rem if rem > 0 else 0
 
     def get_issues_count(self, obj):
         if hasattr(obj, "_prefetched_objects_cache") and "issues" in obj._prefetched_objects_cache:
             return len(obj.issues.all())
         return obj.issues.count()
+
+    def get_issue_dcs(self, obj):
+        issues = (
+            obj.issues.all()
+            if (hasattr(obj, "_prefetched_objects_cache") and "issues" in obj._prefetched_objects_cache)
+            else obj.issues.order_by("-issue_date", "-id")
+        )
+        return [
+            {
+                "id": i.id,
+                "issue_number": i.issue_number,
+                "issue_date": i.issue_date,
+            }
+            for i in issues
+        ]
 
     def get_receipts_count(self, obj):
         if hasattr(obj, "_prefetched_objects_cache") and "receipts" in obj._prefetched_objects_cache:
@@ -109,6 +155,16 @@ class JobWorkAssignmentSerializer(serializers.ModelSerializer):
 
     def get_estimated_cost(self, obj):
         return obj.assigned_qty * obj.rate
+
+    def get_can_receive_output(self, obj):
+        request = self.context.get("request")
+        if not request or not getattr(request, "user", None):
+            return False
+        from .permissions import can_receive_jobwork_output
+
+        return can_receive_jobwork_output(
+            request.user, getattr(request, "company", None) or obj.stage.job_order.company, obj.stage.job_order
+        )
 
 
 class JobWorkIssueSerializer(serializers.ModelSerializer):
@@ -200,6 +256,7 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
     yield_percent = serializers.SerializerMethodField()
     gross_value = serializers.SerializerMethodField()
     shortage_deduction = serializers.SerializerMethodField()
+    net_billable_value = serializers.SerializerMethodField()
     is_billed = serializers.SerializerMethodField()
     bill_number = serializers.SerializerMethodField()
 
@@ -212,9 +269,10 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
             "warehouse", "warehouse_name",
             "output_product", "output_product_name", "output_product_code",
             "uom", "uom_code",
-            "receipt_date", "good_qty", "waste_qty", "rejected_qty",
+            "receipt_date", "good_qty", "damaged_qty", "missing_qty", "waste_qty", "rejected_qty",
+            "damage_deduction_rate", "missing_deduction_rate", "damage_notes",
             "yield_percent", "rolls_used", "pullers_used",
-            "gross_value", "shortage_deduction", "is_billed", "bill_number",
+            "gross_value", "shortage_deduction", "net_billable_value", "is_billed", "bill_number",
             "remarks", "received_by_name", "created_at",
         ]
         read_only_fields = fields
@@ -223,7 +281,7 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
         return _op_user_name(obj.received_by)
 
     def get_yield_percent(self, obj):
-        total = obj.good_qty + obj.waste_qty + obj.rejected_qty
+        total = obj.good_qty + obj.damaged_qty + obj.missing_qty + obj.waste_qty + obj.rejected_qty
         if not total:
             return 100.0
         return round(float((obj.good_qty / total) * 100), 2)
@@ -236,6 +294,11 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
             return sum((s.deduction_amount for s in obj.shortages.all() if not s.is_waived), 0)
         from django.db.models import Sum
         return obj.shortages.filter(is_waived=False).aggregate(total=Sum("deduction_amount"))["total"] or 0
+
+    def get_net_billable_value(self, obj):
+        gross = self.get_gross_value(obj)
+        ded = self.get_shortage_deduction(obj)
+        return max(0, gross - ded)
 
     def _active_bill_line(self, obj):
         if hasattr(obj, "_prefetched_objects_cache") and "bill_lines" in obj._prefetched_objects_cache:
@@ -314,6 +377,8 @@ class JobWorkJobSheetSerializer(serializers.ModelSerializer):
         return so.order_number if so else None
 
     def get_customer_name(self, obj):
+        if not _can_see_client(self, obj.stage.job_order.company):
+            return ""
         so = obj.stage.job_order.sales_order
         return so.customer.name if so and so.customer_id else "Direct / Force Order"
 
@@ -490,6 +555,9 @@ class JobWorkBillSerializer(serializers.ModelSerializer):
                 "output_product_name": x.receipt.output_product.name,
                 "uom_code": x.receipt.uom.code,
                 "qty": x.qty,
+                "damaged_qty": x.receipt.damaged_qty,
+                "missing_qty": x.receipt.missing_qty,
+                "damage_notes": x.receipt.damage_notes,
                 "rate": x.rate,
                 "amount": x.amount,
                 "deduction": x.deduction,
@@ -915,11 +983,15 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
         return obj.sales_order.status if obj.sales_order_id else None
 
     def get_customer_name(self, obj):
+        if not _can_see_client(self, obj.company):
+            return ""
         if obj.sales_order_id and obj.sales_order.customer_id:
             return obj.sales_order.customer.name
         return "Direct / Force Order"
 
     def get_customer_po_ref(self, obj):
+        if not _can_see_client(self, obj.company):
+            return ""
         return obj.sales_order.customer_po_ref if obj.sales_order_id else ""
 
     def _stages(self, obj):
@@ -1104,6 +1176,14 @@ class JobWorkOrderCreateSerializer(serializers.Serializer):
     )
     manager_members = serializers.ListField(
         child=serializers.IntegerField(), required=False
+    )
+    initial_worker = serializers.IntegerField(required=False, allow_null=True)
+    initial_job_type = serializers.IntegerField(required=False, allow_null=True)
+    initial_rate = serializers.DecimalField(
+        max_digits=15, decimal_places=4, required=False, allow_null=True
+    )
+    initial_assignment_notes = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
     )
     force_order = serializers.BooleanField(required=False, default=False)
     force_reason = serializers.CharField(required=False, allow_blank=True, max_length=255)

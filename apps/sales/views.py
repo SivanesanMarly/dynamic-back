@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounting.services import auto_assign_financial_year
+from apps.core.client_access import require_client_details_access
 from apps.core.pagination import BasePagination
 from .models import CustomerItemRate, SalesInvoice, SalesInvoiceItem, SalesInvoiceCharge, SalesOrder, ProformaInvoice, ProformaInvoiceItem, ProformaInvoiceCharge
 from .serializers import (
@@ -45,6 +46,7 @@ class CustomerItemRateViewSet(viewsets.ModelViewSet):
         company = _company(self.request)
         if not company:
             raise PermissionDenied("Company not specified.")
+        require_client_details_access(self.request, company)
         qs = CustomerItemRate.objects.filter(company=company).select_related(
             "customer", "product", "uom"
         )
@@ -83,6 +85,7 @@ class CustomerItemRateViewSet(viewsets.ModelViewSet):
         the rate origin in the UI.
         """
         company     = _company(request)
+        require_client_details_access(request, company)
         customer_id = request.query_params.get("customer")
         product_id  = request.query_params.get("product")
         uom_id      = request.query_params.get("uom")
@@ -142,6 +145,7 @@ class SalesInvoiceViewSet(viewsets.ModelViewSet):
         company = _company(self.request)
         if not company:
             raise PermissionDenied("Company not specified.")
+        require_client_details_access(self.request, company)
 
         qs = SalesInvoice.objects.filter(company=company).select_related(
             "customer", "posted_by", "cancelled_by"
@@ -435,6 +439,7 @@ class SalesOrderViewSet(viewsets.ModelViewSet):
         company = _company(self.request)
         if not company:
             raise PermissionDenied("Company not specified.")
+        require_client_details_access(self.request, company)
 
         qs = SalesOrder.objects.filter(company=company).select_related(
             "customer", "sales_staff", "approved_by", "rejected_by", "created_by"
@@ -664,6 +669,7 @@ class SalesOrderDashboardSummaryView(APIView):
         company = getattr(request, "company", None)
         if not company:
             raise PermissionDenied("Company not specified.")
+        require_client_details_access(request, company)
 
         qs = SalesOrder.objects.filter(company=company)
 
@@ -694,6 +700,7 @@ class ProformaInvoiceViewSet(viewsets.ModelViewSet):
         company = _company(self.request)
         if not company:
             raise PermissionDenied("Company not specified.")
+        require_client_details_access(self.request, company)
         qs = ProformaInvoice.objects.filter(company=company).select_related(
             "customer", "sales_order", "created_by"
         ).prefetch_related("items__item", "items__uom", "items__item_variant", "taxes", "charges")

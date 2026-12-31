@@ -718,6 +718,31 @@ class JobWorkStageReceipt(CompanyAwareModel, BaseModel):
     good_qty = models.DecimalField(max_digits=15, decimal_places=4)
     waste_qty = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     rejected_qty = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
+    damaged_qty = models.DecimalField(
+        max_digits=15,
+        decimal_places=4,
+        default=Decimal("0"),
+        help_text="Damaged / defective out-product pieces returned by worker (not added to good stock).",
+    )
+    missing_qty = models.DecimalField(
+        max_digits=15,
+        decimal_places=4,
+        default=Decimal("0"),
+        help_text="Missing / short-returned out-product pieces not received from worker.",
+    )
+    damage_deduction_rate = models.DecimalField(
+        max_digits=15,
+        decimal_places=4,
+        default=Decimal("0"),
+        help_text="Optional deduction rate (₹/unit) applied per damaged piece.",
+    )
+    missing_deduction_rate = models.DecimalField(
+        max_digits=15,
+        decimal_places=4,
+        default=Decimal("0"),
+        help_text="Optional deduction rate (₹/unit) applied per missing piece.",
+    )
+    damage_notes = models.CharField(max_length=255, blank=True)
     rolls_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     pullers_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     remarks = models.TextField(blank=True)
