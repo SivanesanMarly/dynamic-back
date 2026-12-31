@@ -1641,10 +1641,13 @@ class OperationalOverhaulTests(Base):
         mgr_role = Role.objects.create(name="jobwork", company=self.company)
         UserRole.objects.create(user=mgr, role=mgr_role)
 
-        # Admin creates an External Job Work Order with External Warehouse + Job Worker + Manager allocated
+        # Admin creates an External Job Work Order with External Warehouse (with address & phone) + Job Worker + Manager allocated
         self.wh1.warehouse_type = "external"
         self.wh1.location = "Tiruppur Industrial Estate"
-        self.wh1.save(update_fields=["warehouse_type", "location"])
+        self.wh1.address = "Plot 14, SIDCO Industrial Estate, Tiruppur 641602"
+        self.wh1.phone = "9842211223"
+        self.wh1.contact_person = "Selvam"
+        self.wh1.save(update_fields=["warehouse_type", "location", "address", "phone", "contact_person"])
 
         self.client.force_authenticate(self.admin)
         so, line = self.make_order(D("200"))
@@ -1665,16 +1668,37 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(created.status_code, 201, created.json())
         order_id = created.json()["id"]
 
-        # 1. Both Admin AND Manager can see External Warehouse & Job Worker details on the Order Detail card
+        # 1. Both Admin AND Manager can see External Warehouse (name, address, phone) & Job Worker details on the Order Detail card
         for u, expect_client in ((self.admin, "Acme"), (mgr, "")):
             self.client.force_authenticate(u)
             od = self.client.get(f"/api/jobwork/orders/{order_id}/", **self.H).json()
             self.assertEqual(od["warehouse_name"], self.wh1.name)
-            self.assertEqual(od["warehouse_location"], "Tiruppur Industrial Estate")
+            self.assertEqual(od["warehouse_address"], "Plot 14, SIDCO Industrial Estate, Tiruppur 641602")
+            self.assertEqual(od["warehouse_phone"], "9842211223")
+            self.assertEqual(od["warehouse_contact_person"], "Selvam")
             self.assertEqual(len(od["assigned_workers_detail"]), 1)
             self.assertEqual(od["assigned_workers_detail"][0]["name"], self.worker["name"])
             self.assertEqual(od["assigned_workers_detail"][0]["estimated_cost"], 1200.0)
             self.assertEqual(od["customer_name"], expect_client)
+
+        # 1b. Even BEFORE any worker is assigned, Total Payable is auto-calculated from stage default JobWorkType rates (never ₹0.00)
+        self.client.force_authenticate(self.admin)
+        so_unassigned, line_unassigned = self.make_order(D("100"))
+        unassigned_id = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line_unassigned.id,
+                "job_work_mode": "external",
+                "warehouse": self.wh1.id,
+                "qty_for_job_work": "100",
+                "delivery_mode": "full",
+            },
+        ).json()["id"]
+        unassigned_acct = self.client.get(f"/api/jobwork/orders/{unassigned_id}/accounts/", **self.H).json()
+        self.assertGreater(unassigned_acct["summary"]["contract_total"], 0)
+        self.assertGreater(unassigned_acct["summary"]["balance_payable"], 0)
+        self.assertGreater(unassigned_acct["summary"]["suggested_unit_rate"], 0)
+        self.assertTrue(any(row["is_estimated_stage"] for row in unassigned_acct["payable_breakdown"]))
 
         # 2. Order Accounts clearly shows Payable Breakdown (200 * ₹6 = ₹1,200) — never empty
         self.client.force_authenticate(mgr)

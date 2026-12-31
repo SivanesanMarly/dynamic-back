@@ -28,7 +28,7 @@ class WarehouseSerializer(serializers.ModelSerializer):
     class Meta:
         model = Warehouse
         fields = [
-            "id", "name", "code", "location",
+            "id", "name", "code", "location", "address", "phone", "contact_person",
             "warehouse_type", "warehouse_type_display",
             "is_active", "department_count", "created_at", "updated_at",
         ]
@@ -42,7 +42,10 @@ class WarehouseMinimalSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Warehouse
-        fields = ["id", "name", "code", "location", "warehouse_type", "warehouse_type_display"]
+        fields = [
+            "id", "name", "code", "location", "address", "phone", "contact_person",
+            "warehouse_type", "warehouse_type_display",
+        ]
 
 
 # ──────────────────────────────────────────────

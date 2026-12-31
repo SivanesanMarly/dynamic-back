@@ -1303,7 +1303,11 @@ def _get_or_create_supplier_for_worker(company, worker, order, user):
         company=company,
         supplier_code=code,
         name=target_name,
-        phone=(worker.phone if worker and worker.phone else "0000000000")[:20],
+        phone=(
+            worker.phone
+            if worker and worker.phone
+            else (order.warehouse.phone if order.warehouse_id and order.warehouse.phone else "0000000000")
+        )[:20],
         tax_number=(worker.gst_number if worker else "")[:50],
         is_tax_registered=bool(worker and worker.gst_number),
         notes=f"Auto-linked from Job Work ({worker.worker_code if worker else order.order_number})",
@@ -1422,7 +1426,11 @@ def raise_jobwork_po(
             (a for a in active_assignments if (not worker or a.worker_id == worker.id) and (a.rate or ZERO) > ZERO),
             None,
         ) or next((a for a in active_assignments if (a.rate or ZERO) > ZERO), None)
-        po_rate = matching_assign.rate if matching_assign else ZERO
+        if matching_assign:
+            po_rate = matching_assign.rate
+        else:
+            acct_est = get_order_accounts(order)
+            po_rate = Decimal(str(acct_est["summary"].get("suggested_unit_rate") or 0))
 
     today = timezone.localdate()
     fy = get_financial_year_for_date(company, today)
@@ -1609,6 +1617,19 @@ def admin_direct_pay_order(
     }
 
 
+def _default_stage_rate(company, category_id, uom_id=None):
+    """Returns (default_rate, job_type_name) for an active JobWorkType in the stage category."""
+    from ..models import JobWorkType
+
+    qs = JobWorkType.objects.filter(
+        company=company, category_id=category_id, is_active=True, is_deleted=False, default_rate__gt=0
+    ).order_by("id")
+    jt = (qs.filter(uom_id=uom_id).first() if uom_id else None) or qs.first()
+    if jt:
+        return (jt.default_rate or ZERO), jt.name
+    return ZERO, ""
+
+
 def get_order_accounts(order):
     """Complete live multi-term accounts summary, payable breakdown & linked POs for a single Job Work Order."""
     from apps.purchases.models import PurchaseOrder
@@ -1625,10 +1646,14 @@ def get_order_accounts(order):
     estimated_value = ZERO
     earned_gross = ZERO
     total_shortage_deductions = ZERO
+    stages_with_assigned_rate = set()
+    rate_basis_label = "Worker Assignment Rate"
 
     for a in assignments:
         qty_assigned = a.assigned_qty or ZERO
         rate_val = a.rate or ZERO
+        if rate_val > ZERO:
+            stages_with_assigned_rate.add(a.stage_id)
         est = qty_assigned * rate_val
         estimated_value += est
 
@@ -1652,6 +1677,7 @@ def get_order_accounts(order):
         payable_breakdown.append(
             {
                 "assignment_id": a.id,
+                "is_estimated_stage": False,
                 "stage_name": a.stage.category.name,
                 "worker_id": a.worker_id,
                 "worker_name": a.worker.name,
@@ -1671,6 +1697,96 @@ def get_order_accounts(order):
                 "earned_net": float(net),
                 "unbilled_receipts_count": unbilled_cnt,
                 "status": a.status,
+            }
+        )
+
+    # For active non-skipped stages without a priced worker assignment yet, estimate from stage default JobWorkType rates
+    active_stages = list(
+        order.stages.exclude(status=JobWorkStage.STATUS_SKIPPED)
+        .select_related("category", "uom")
+        .order_by("sequence", "id")
+    )
+    used_stage_default = False
+    for st in active_stages:
+        if st.id in stages_with_assigned_rate:
+            continue
+        stage_qty = st.planned_qty or order.qty_for_job_work or ZERO
+        if stage_qty <= ZERO:
+            continue
+        def_rate, jt_name = _default_stage_rate(order.company, st.category_id, st.uom_id or order.uom_id)
+        if def_rate > ZERO:
+            est_amt = stage_qty * def_rate
+            estimated_value += est_amt
+            used_stage_default = True
+            wh_label = (
+                f"{order.warehouse.code} · {order.warehouse.name}"
+                if order.warehouse_id
+                else "External / Stage Default"
+            )
+            payable_breakdown.append(
+                {
+                    "assignment_id": -st.id,
+                    "is_estimated_stage": True,
+                    "stage_name": st.category.name,
+                    "worker_id": None,
+                    "worker_name": wh_label,
+                    "worker_code": "EST",
+                    "worker_phone": order.warehouse.phone if order.warehouse_id else "",
+                    "worker_city": order.warehouse.location if order.warehouse_id else "",
+                    "job_type_name": jt_name or "Default stage rate",
+                    "uom_code": st.uom.code if st.uom_id else (order.uom.code if order.uom_id else ""),
+                    "assigned_qty": float(stage_qty),
+                    "good_qty": 0.0,
+                    "damaged_qty": 0.0,
+                    "missing_qty": 0.0,
+                    "rate": float(def_rate),
+                    "estimated_amount": float(est_amt),
+                    "earned_gross": 0.0,
+                    "deductions": 0.0,
+                    "earned_net": float(est_amt),
+                    "unbilled_receipts_count": 0,
+                    "status": "estimated",
+                }
+            )
+
+    if used_stage_default and not stages_with_assigned_rate:
+        rate_basis_label = "Stage Default Job Work Rate"
+
+    # Last-resort internal cost fallback: Product.purchase_price if no assignments & no stage default rates > 0
+    if estimated_value <= ZERO and order.product_id and (order.product.purchase_price or ZERO) > ZERO:
+        prod_rate = order.product.purchase_price
+        order_qty = order.qty_for_job_work or ZERO
+        est_amt = order_qty * prod_rate
+        estimated_value = est_amt
+        rate_basis_label = "Product Base Cost"
+        wh_label = (
+            f"{order.warehouse.code} · {order.warehouse.name}"
+            if order.warehouse_id
+            else "Job Work Order Estimate"
+        )
+        payable_breakdown.append(
+            {
+                "assignment_id": -order.id,
+                "is_estimated_stage": True,
+                "stage_name": "All Stages (Order Estimate)",
+                "worker_id": None,
+                "worker_name": wh_label,
+                "worker_code": "EST",
+                "worker_phone": order.warehouse.phone if order.warehouse_id else "",
+                "worker_city": order.warehouse.location if order.warehouse_id else "",
+                "job_type_name": order.product.name,
+                "uom_code": order.uom.code if order.uom_id else "",
+                "assigned_qty": float(order_qty),
+                "good_qty": 0.0,
+                "damaged_qty": 0.0,
+                "missing_qty": 0.0,
+                "rate": float(prod_rate),
+                "estimated_amount": float(est_amt),
+                "earned_gross": 0.0,
+                "deductions": 0.0,
+                "earned_net": float(est_amt),
+                "unbilled_receipts_count": 0,
+                "status": "estimated",
             }
         )
 
@@ -1713,6 +1829,10 @@ def get_order_accounts(order):
         (Decimal(str(p["grand_total"])) for p in purchase_orders if p["status"] != "cancelled"),
         ZERO,
     )
+    if po_total > ZERO and total_billed_payable <= ZERO:
+        rate_basis_label = "Linked Purchase Order"
+    elif total_billed_payable > ZERO:
+        rate_basis_label = "Approved Worker Bill"
 
     payments_qs = (
         JobWorkPayment.objects.filter(company=order.company)
@@ -1735,10 +1855,17 @@ def get_order_accounts(order):
     )
     planned_terms_total = sum((t.planned_amount or ZERO for t in terms), ZERO)
 
-    # Effective contract/payable basis: highest of billed, earned net, linked PO, estimated assignment cost, or planned terms
+    # Effective contract/payable basis: highest of billed, earned net, linked PO, estimated cost, or planned terms
     contract_total = max(total_billed_payable, earned_net_payable, po_total, estimated_value, planned_terms_total)
     balance_payable = max(ZERO, contract_total - total_paid)
     bill_balance_due = sum((b.balance_amount for b in bills), ZERO)
+
+    order_qty_base = order.qty_for_job_work or ZERO
+    suggested_unit_rate = (
+        (contract_total / order_qty_base)
+        if order_qty_base > ZERO and contract_total > ZERO
+        else ZERO
+    )
 
     return {
         "order_id": order.id,
@@ -1756,6 +1883,8 @@ def get_order_accounts(order):
             "tds_total": float(tds_total),
             "total_billed_payable": float(total_billed_payable),
             "contract_total": float(contract_total),
+            "suggested_unit_rate": round(float(suggested_unit_rate), 4),
+            "rate_basis_label": rate_basis_label,
             "advance_paid": float(advance_paid),
             "bill_installments_paid": float(bill_installments_paid),
             "total_paid": float(total_paid),

@@ -27,6 +27,9 @@ class Warehouse(CompanyAwareModel, BaseModel):
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=50)
     location = models.CharField(max_length=255, blank=True)
+    address = models.TextField(blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    contact_person = models.CharField(max_length=150, blank=True)
     warehouse_type = models.CharField(
         max_length=12,
         choices=WAREHOUSE_TYPE_CHOICES,

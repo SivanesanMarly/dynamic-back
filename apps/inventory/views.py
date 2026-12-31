@@ -55,7 +55,13 @@ class WarehouseViewSet(viewsets.ModelViewSet):
         )
         search = self.request.query_params.get("search")
         if search:
-            qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search))
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(address__icontains=search)
+                | Q(location__icontains=search)
+            )
         wh_type = (self.request.query_params.get("warehouse_type") or "").strip().lower()
         if wh_type in (Warehouse.TYPE_INTERNAL, Warehouse.TYPE_EXTERNAL, Warehouse.TYPE_BOTH):
             qs = qs.filter(warehouse_type=wh_type)
