@@ -35,6 +35,7 @@ from .permissions import (
     PERM_STAGE_CONFIRM,
     PERM_VIEW,
     JobWorkPermission,
+    can_view_client_details,
     get_user_allocation_roles,
     has_accounts_access,
     has_jobwork_permission,
@@ -288,6 +289,16 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             )
         return qs.distinct()
 
+    def filter_queryset(self, queryset):
+        company = getattr(self.request, "company", None)
+        if not can_view_client_details(self.request.user, company):
+            self.search_fields = [
+                f
+                for f in self.search_fields
+                if "customer" not in f
+            ]
+        return super().filter_queryset(queryset)
+
     def get_serializer_class(self):
         if self.action == "retrieve":
             return JobWorkOrderDetailSerializer
@@ -320,6 +331,10 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             assigned_member_ids=d.get("assigned_members"),
             warehouse_member_ids=d.get("warehouse_members"),
             manager_member_ids=d.get("manager_members"),
+            initial_worker_id=d.get("initial_worker"),
+            initial_job_type_id=d.get("initial_job_type"),
+            initial_rate=d.get("initial_rate"),
+            initial_assignment_notes=d.get("initial_assignment_notes", ""),
             force_order=d.get("force_order", False),
             force_reason=d.get("force_reason", ""),
         )
@@ -448,13 +463,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             raise DRFValidationError({"sales_order": "Sales order not found."})
 
         lines = stock_check.check_sales_order(company, so, _parse_ids(request.query_params.get("warehouses")))
+        show_client = can_view_client_details(request.user, company)
         return Response(
             {
                 "sales_order": so.id,
                 "sales_order_number": so.order_number,
                 "sales_order_status": so.status,
-                "customer_name": so.customer.name,
-                "customer_po_ref": so.customer_po_ref,
+                "customer_name": so.customer.name if show_client else "",
+                "customer_po_ref": so.customer_po_ref if show_client else "",
                 "delivery_date": so.delivery_date,
                 "can_create_job_work": so.status in svc.ORDER_OPEN_SO_STATUSES,
                 "lines": lines,
@@ -625,6 +641,7 @@ class JobWorkStatusView(CompanyScopedAPIView):
         return Response(
             {
                 "is_admin": is_company_admin(request.user, company),
+                "can_view_client_details": can_view_client_details(request.user, company),
                 "permissions_ready": not missing,
                 "missing_permissions": missing,
                 "categories_count": JobWorkCategory.objects.filter(company=company).count(),
@@ -1083,6 +1100,11 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 request.user,
                 data.get("receipt_date") or timezone.localdate(),
                 data.get("remarks", ""),
+                damaged_qty=data.get("damaged_qty", 0),
+                missing_qty=data.get("missing_qty", 0),
+                damage_deduction_rate=data.get("damage_deduction_rate", 0),
+                missing_deduction_rate=data.get("missing_deduction_rate", 0),
+                damage_notes=data.get("damage_notes", ""),
             )
             return Response(JobWorkStageReceiptSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
@@ -1259,7 +1281,7 @@ class JobWorkLedgerView(CompanyScopedAPIView):
         date_from = request.query_params.get("date_from") or None
         date_to = request.query_params.get("date_to") or None
         data = operations.get_worker_ledger(
-            company, worker_id=worker_id, date_from=date_from, date_to=date_to
+            company, worker_id=worker_id, date_from=date_from, date_to=date_to, user=request.user
         )
         return Response(data)
 

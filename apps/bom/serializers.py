@@ -298,11 +298,28 @@ class BOMReadSerializer(serializers.ModelSerializer):
     def get_updated_by_name(self, obj) -> str | None:
         return obj.updated_by.get_full_name() if obj.updated_by_id else None
 
+    def _can_see_clients(self) -> bool:
+        request = self.context.get("request")
+        if not request or not getattr(request, "user", None):
+            return False
+        from apps.core.client_access import can_view_client_details
+
+        return can_view_client_details(request.user, getattr(request, "company", None))
+
     def get_customer_details(self, obj) -> list:
+        if not self._can_see_clients():
+            return []
         return [
             {"id": c.id, "name": c.name, "customer_code": c.customer_code}
             for c in obj.customers.filter(is_deleted=False)
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._can_see_clients():
+            data["customers"] = []
+            data["customer_details"] = []
+        return data
 
 
 # ======================================================================

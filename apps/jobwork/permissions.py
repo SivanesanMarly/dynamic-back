@@ -79,6 +79,9 @@ def get_user_allocation_roles(user, company):
     }
 
 
+from apps.core.client_access import can_view_client_details  # noqa: F401
+
+
 def has_accounts_access(user, company):
     """Returns True if the user has Accounts module permissions in this company."""
     if not (user and user.is_authenticated) or company is None:
@@ -87,6 +90,25 @@ def has_accounts_access(user, company):
         user.has_permission("accounts.view", company)
         or user.has_permission("accounts.payment.view", company)
     )
+
+
+def can_receive_jobwork_output(user, company, order):
+    """
+    Out-product receipt & damaged/missing verification may be performed ONLY by:
+      - Admin / Superadmin
+      - Allocated In-House Manager (`manager_members`) or Warehouse Manager (`warehouse_members`)
+        assigned by Admin to follow up this Job Work Order
+      - Users explicitly granted `jobwork.stage.confirm`
+    """
+    if is_company_admin(user, company):
+        return True
+    if company is None or order is None or not (user and user.is_authenticated):
+        return False
+    if order.manager_members.filter(pk=user.pk).exists() or order.warehouse_members.filter(pk=user.pk).exists():
+        return True
+    if user.has_permission(PERM_STAGE_CONFIRM, company):
+        return True
+    return False
 
 
 def has_jobwork_permission(user, company, code):

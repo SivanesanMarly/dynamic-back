@@ -12,7 +12,7 @@ from apps.users.models import Permission, Role, User, UserCompany, UserRole
 
 ROLE_DEFINITIONS = {
     "admin": ("Administrator", None),
-    "sales": ("Sales & Customer Service", {"dashboard.view", "products.view"}),
+    "sales": ("Sales & Customer Service", {"dashboard.view", "products.view", "customers.view"}),
     "purchase": (
         "Purchase Manager",
         {"dashboard.view", "products.view", "suppliers.view", "suppliers.create", "suppliers.edit",
@@ -32,9 +32,10 @@ ROLE_DEFINITIONS = {
     ),
     "accounts": (
         "Accounts",
-        {"dashboard.view", "purchase-invoices.view", "purchase-invoices.verify", "purchase-invoices.payment-approval",
-         "accounts.aging-report.view", "accounts.due-bills-report.view", "accounts.payment-report.view",
-         "accounts.payment.view", "accounts.record-payment", "accounts.supplier-outstanding.view"},
+        {"dashboard.view", "customers.view", "purchase-invoices.view", "purchase-invoices.verify",
+         "purchase-invoices.payment-approval", "accounts.aging-report.view", "accounts.due-bills-report.view",
+         "accounts.payment-report.view", "accounts.payment.view", "accounts.record-payment",
+         "accounts.supplier-outstanding.view"},
     ),
     "viewer": ("Read-only Viewer", {"dashboard.view", "products.view", "suppliers.view", "purchases.view", "jobwork.view"}),
 }
