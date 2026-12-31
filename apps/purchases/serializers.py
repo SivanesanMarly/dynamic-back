@@ -209,6 +209,10 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
     billing_address_detail = serializers.SerializerMethodField()
     shipping_address_detail = serializers.SerializerMethodField()
     approval_remarks = serializers.CharField(read_only=True)
+    source_job_work_order_number = serializers.CharField(
+        source="source_job_work_order.order_number", read_only=True, default=None
+    )
+
     class Meta:
         model = PurchaseOrder
         fields = [
@@ -238,8 +242,18 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
             "source",
             "source_sales_order",
             "source_proforma_invoice",
+            "source_job_work_order",
+            "source_job_work_order_number",
         ]
-        read_only_fields = ["order_date", "status", "source", "source_sales_order", "source_proforma_invoice"]
+        read_only_fields = [
+            "order_date",
+            "status",
+            "source",
+            "source_sales_order",
+            "source_proforma_invoice",
+            "source_job_work_order",
+            "source_job_work_order_number",
+        ]
 
     def validate(self, data):
         items = data.get("items", [])

@@ -1633,4 +1633,118 @@ class OperationalOverhaulTests(Base):
         self.assertEqual(D(bd["lines"][0]["damaged_qty"]), D("10"))
         self.assertEqual(D(bd["lines"][0]["missing_qty"]), D("5"))
 
+    def test_external_worker_warehouse_payable_breakdown_raise_po_and_admin_direct_pay(self):
+        from apps.purchases.models import PurchaseOrder
+
+        mgr = User.objects.create_user("jw_mgr_po", password="x")
+        mgr.companies.add(self.company)
+        mgr_role = Role.objects.create(name="jobwork", company=self.company)
+        UserRole.objects.create(user=mgr, role=mgr_role)
+
+        # Admin creates an External Job Work Order with External Warehouse + Job Worker + Manager allocated
+        self.wh1.warehouse_type = "external"
+        self.wh1.location = "Tiruppur Industrial Estate"
+        self.wh1.save(update_fields=["warehouse_type", "location"])
+
+        self.client.force_authenticate(self.admin)
+        so, line = self.make_order(D("200"))
+        created = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line.id,
+                "job_work_mode": "external",
+                "warehouse": self.wh1.id,
+                "qty_for_job_work": "200",
+                "delivery_mode": "full",
+                "manager_members": [mgr.id],
+                "initial_worker": self.worker["id"],
+                "initial_job_type": self.jtype["id"],
+                "initial_rate": "6.00",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.json())
+        order_id = created.json()["id"]
+
+        # 1. Both Admin AND Manager can see External Warehouse & Job Worker details on the Order Detail card
+        for u, expect_client in ((self.admin, "Acme"), (mgr, "")):
+            self.client.force_authenticate(u)
+            od = self.client.get(f"/api/jobwork/orders/{order_id}/", **self.H).json()
+            self.assertEqual(od["warehouse_name"], self.wh1.name)
+            self.assertEqual(od["warehouse_location"], "Tiruppur Industrial Estate")
+            self.assertEqual(len(od["assigned_workers_detail"]), 1)
+            self.assertEqual(od["assigned_workers_detail"][0]["name"], self.worker["name"])
+            self.assertEqual(od["assigned_workers_detail"][0]["estimated_cost"], 1200.0)
+            self.assertEqual(od["customer_name"], expect_client)
+
+        # 2. Order Accounts clearly shows Payable Breakdown (200 * ₹6 = ₹1,200) — never empty
+        self.client.force_authenticate(mgr)
+        acct = self.client.get(f"/api/jobwork/orders/{order_id}/accounts/", **self.H).json()
+        self.assertEqual(acct["summary"]["estimated_value"], 1200.0)
+        self.assertEqual(acct["summary"]["contract_total"], 1200.0)
+        self.assertEqual(acct["summary"]["balance_payable"], 1200.0)
+        self.assertEqual(len(acct["payable_breakdown"]), 1)
+        self.assertEqual(acct["payable_breakdown"][0]["worker_name"], self.worker["name"])
+
+        # 3. Manager raises a Draft PO following the standard Purchases PO flow
+        po_res = self.post(
+            f"/api/jobwork/orders/{order_id}/raise-po/",
+            {"quantity": "200", "rate": "6.00", "remarks": "External unit PO"},
+        )
+        self.assertEqual(po_res.status_code, 201, po_res.json())
+        po_data = po_res.json()["purchase_order"]
+        self.assertEqual(po_data["status"], "draft")
+        self.assertEqual(po_data["grand_total"], 1200.0)
+        self.assertEqual(len(po_res.json()["purchase_orders"]), 1)
+        self.assertTrue(
+            PurchaseOrder.objects.filter(
+                pk=po_data["id"], source="job_work", source_job_work_order_id=order_id, status="draft"
+            ).exists()
+        )
+
+        # 4. Manager CANNOT use Admin Direct Pay (403)
+        denied = self.post(
+            f"/api/jobwork/orders/{order_id}/direct-pay/",
+            {"amount": "1200", "payment_mode": "NEFT"},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        # 5. Admin Direct Pay auto-approves the Draft PO and records payment in one step
+        self.client.force_authenticate(self.admin)
+        dp_res = self.post(
+            f"/api/jobwork/orders/{order_id}/direct-pay/",
+            {"amount": "1200", "payment_mode": "NEFT", "payment_reference": "UTR-9988"},
+        )
+        self.assertEqual(dp_res.status_code, 201, dp_res.json())
+        dp_body = dp_res.json()
+        self.assertEqual(dp_body["purchase_order"]["status"], "approved")
+        self.assertEqual(dp_body["summary"]["total_paid"], 1200.0)
+        self.assertEqual(dp_body["summary"]["balance_payable"], 0.0)
+
+        # 6. Admin Direct Pay on a fresh order with NO existing PO auto-generates an Approved PO + records payment
+        so2, line2 = self.make_order(D("50"))
+        order2_id = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line2.id,
+                "job_work_mode": "external",
+                "warehouse": self.wh1.id,
+                "qty_for_job_work": "50",
+                "delivery_mode": "full",
+                "initial_worker": self.worker["id"],
+                "initial_job_type": self.jtype["id"],
+                "initial_rate": "10.00",
+            },
+        ).json()["id"]
+        dp2 = self.post(
+            f"/api/jobwork/orders/{order2_id}/direct-pay/",
+            {"amount": "500", "payment_mode": "UPI", "payment_reference": "UPI-77"},
+        )
+        self.assertEqual(dp2.status_code, 201, dp2.json())
+        self.assertTrue(dp2.json()["po_auto_created"])
+        self.assertEqual(dp2.json()["purchase_order"]["status"], "approved")
+        self.assertEqual(dp2.json()["purchase_order"]["grand_total"], 500.0)
+        self.assertEqual(dp2.json()["summary"]["total_paid"], 500.0)
+        self.assertEqual(dp2.json()["summary"]["balance_payable"], 0.0)
+
+
 
