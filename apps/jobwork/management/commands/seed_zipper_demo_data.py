@@ -336,20 +336,100 @@ class Command(BaseCommand):
                 },
             )
 
+        # Practical Zipper BOMs: (raw_material, uom, input_qty, output_pieces, wastage_percent, remarks)
+        # e.g. 200m roll (7874") ÷ (24" cut + 1.5" open-end margin) = 308 pcs/roll + 5% cutting waste -> 293 net pcs/roll
         bom_specs = [
-            ("BOM-NYL5-OE24", zip_nyl5_oe, [(raw_tape5, "ROLL", D("0.0033")), (raw_slider5, "PCS", D("1.00")), (raw_pinbox5, "PCS", D("1.00"))]),
-            ("BOM-NYL5-CE08", zip_nyl5_ce, [(raw_tape5, "ROLL", D("0.0012")), (raw_slider5, "PCS", D("1.00")), (raw_stop5, "PCS", D("1.00"))]),
-            ("BOM-INV3-CE18", zip_inv3_ce, [(raw_tape3, "ROLL", D("0.0024")), (raw_slider3, "PCS", D("1.00")), (raw_stop5, "PCS", D("1.00"))]),
-            ("BOM-MET5-OE22", zip_met5_oe, [(raw_tape5, "ROLL", D("0.0060")), (raw_slider5, "PCS", D("1.00")), (raw_pinbox5, "PCS", D("1.00"))]),
-            ("BOM-VIS5-OE26", zip_vis5_oe, [(raw_tape5, "ROLL", D("0.0070")), (raw_slider5, "PCS", D("1.00")), (raw_pinbox5, "PCS", D("1.00"))]),
+            (
+                "BOM-NYL5-OE24",
+                zip_nyl5_oe,
+                "200m roll (7874\") · 24\" Open-End + 1.5\" margin",
+                [
+                    (raw_tape5, "ROLL", D("1"), D("308"), D("5.00"), '200m roll ÷ 25.5" = 308 pcs (+5% waste)'),
+                    (raw_slider5, "PCS", D("1"), D("1"), D("1.00"), "1 auto-lock slider per zipper (+1% buffer)"),
+                    (raw_pinbox5, "PCS", D("1"), D("1"), D("1.00"), "1 open-end pin & box set per zipper"),
+                ],
+            ),
+            (
+                "BOM-NYL5-CE08",
+                zip_nyl5_ce,
+                "200m roll (7874\") · 8\" Close-End + 1.0\" margin",
+                [
+                    (raw_tape5, "ROLL", D("1"), D("874"), D("4.00"), '200m roll ÷ 9.0" = 874 pcs (+4% waste)'),
+                    (raw_slider5, "PCS", D("1"), D("1"), D("1.00"), "1 slider per trouser zipper"),
+                    (raw_stop5, "PCS", D("1"), D("1"), D("1.00"), "1 top & bottom stopper set per zipper"),
+                ],
+            ),
+            (
+                "BOM-INV3-CE18",
+                zip_inv3_ce,
+                "200m roll (7874\") · 18\" Invisible + 0.75\" margin",
+                [
+                    (raw_tape3, "ROLL", D("1"), D("419"), D("5.00"), '200m roll ÷ 18.75" = 419 pcs (+5% waste)'),
+                    (raw_slider3, "PCS", D("1"), D("1"), D("1.00"), "1 concealed slider per zipper"),
+                    (raw_stop5, "PCS", D("1"), D("1"), D("1.00"), "1 bottom stopper per zipper"),
+                ],
+            ),
+            (
+                "BOM-MET5-OE22",
+                zip_met5_oe,
+                "100m roll (3937\") · 22\" Brass Open-End + 1.5\" margin",
+                [
+                    (raw_tape5, "ROLL", D("1"), D("167"), D("6.00"), '100m roll ÷ 23.5" = 167 pcs (+6% waste)'),
+                    (raw_slider5, "PCS", D("1"), D("1"), D("1.00"), "1 brass slider per denim zipper"),
+                    (raw_pinbox5, "PCS", D("1"), D("1"), D("1.00"), "1 brass pin & box per denim zipper"),
+                ],
+            ),
+            (
+                "BOM-VIS5-OE26",
+                zip_vis5_oe,
+                "100m roll (3937\") · 26\" Vislon Open-End + 1.75\" margin",
+                [
+                    (raw_tape5, "ROLL", D("1"), D("141"), D("5.00"), '100m roll ÷ 27.75" = 141 pcs (+5% waste)'),
+                    (raw_slider5, "PCS", D("1"), D("1"), D("1.00"), "1 vislon slider per hoodie zipper"),
+                    (raw_pinbox5, "PCS", D("1"), D("1"), D("1.00"), "1 open-end pin & box per hoodie zipper"),
+                ],
+            ),
         ]
-        for bcode, item, items in bom_specs:
+        for bcode, item, bom_remark, items in bom_specs:
             bom, _ = BOM.objects.get_or_create(
-                company=company, bom_code=bcode, defaults={"item": item, "is_active": True}
+                company=company,
+                bom_code=bcode,
+                defaults={"item": item, "is_active": True, "remarks": bom_remark},
             )
-            if not BOMItem.objects.filter(bom=bom).exists():
-                for rm, ucode, qty_per in items:
-                    BOMItem.objects.create(bom=bom, raw_material=rm, uom=ucode, weight_grams=qty_per)
+            if not bom.remarks and bom_remark:
+                bom.remarks = bom_remark
+                bom.save(update_fields=["remarks"])
+            for rm, ucode, inp_q, out_p, waste_p, line_rem in items:
+                per_pc = BOMItem.compute_per_piece(inp_q, out_p, waste_p)
+                existing_line = BOMItem.objects.filter(
+                    bom=bom, raw_material=rm, is_deleted=False
+                ).first()
+                if existing_line:
+                    existing_line.uom = ucode
+                    existing_line.input_qty = inp_q
+                    existing_line.output_pieces = out_p
+                    existing_line.wastage_percent = waste_p
+                    existing_line.weight_grams = per_pc
+                    if not existing_line.remarks:
+                        existing_line.remarks = line_rem
+                    existing_line.save(
+                        update_fields=[
+                            "uom", "input_qty", "output_pieces",
+                            "wastage_percent", "weight_grams", "remarks",
+                        ]
+                    )
+                else:
+                    BOMItem.objects.create(
+                        company=company,
+                        bom=bom,
+                        raw_material=rm,
+                        uom=ucode,
+                        input_qty=inp_q,
+                        output_pieces=out_p,
+                        wastage_percent=waste_p,
+                        weight_grams=per_pc,
+                        remarks=line_rem,
+                    )
 
         # ── 5. Customers & Suppliers ───────────────────────────────────────
         customers = {}
