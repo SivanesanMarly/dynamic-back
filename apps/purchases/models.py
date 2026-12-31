@@ -37,6 +37,7 @@ class PurchaseOrder(CompanyAwareModel, BaseModel):
         ("manual", "Manual"),
         ("sales_order", "Sales Order"),
         ("proforma_invoice", "Proforma Invoice"),
+        ("job_work", "Job Work Order"),
     )
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchase_orders")
@@ -51,6 +52,10 @@ class PurchaseOrder(CompanyAwareModel, BaseModel):
     )
     source_proforma_invoice = models.ForeignKey(
         'sales.ProformaInvoice', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='purchase_orders'
+    )
+    source_job_work_order = models.ForeignKey(
+        'jobwork.JobWorkOrder', null=True, blank=True,
         on_delete=models.SET_NULL, related_name='purchase_orders'
     )
     remarks = models.TextField(blank=True)

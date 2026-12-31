@@ -1268,12 +1268,413 @@ def save_order_payment_terms(order_id, user, terms):
     return list(order.payment_terms.filter(is_deleted=False).order_by("sequence", "id"))
 
 
+def _get_or_create_supplier_for_worker(company, worker, order, user):
+    """
+    Finds or auto-creates a Supplier record corresponding to a JobWorker (or External Warehouse)
+    so Purchase Orders raised from Job Work integrate seamlessly with the standard Purchases PO flow.
+    """
+    from apps.suppliers.models import Supplier
+
+    target_name = (
+        worker.name.strip()
+        if worker
+        else (order.warehouse.name.strip() if order.warehouse_id else "External Job Work Vendor")
+    )
+    existing = (
+        Supplier.objects.filter(company=company, is_deleted=False, name__iexact=target_name)
+        .order_by("id")
+        .first()
+    )
+    if existing:
+        return existing
+
+    base_code = (
+        f"JW-{company.id}-{worker.worker_code}"
+        if worker and worker.worker_code
+        else f"JW-{company.id}-WH-{order.warehouse_id or order.id}"
+    )[:26]
+    code = base_code
+    seq = 1
+    while Supplier.all_objects.filter(supplier_code=code).exists():
+        seq += 1
+        code = f"{base_code[:22]}-{seq}"
+
+    return Supplier.objects.create(
+        company=company,
+        supplier_code=code,
+        name=target_name,
+        phone=(worker.phone if worker and worker.phone else "0000000000")[:20],
+        tax_number=(worker.gst_number if worker else "")[:50],
+        is_tax_registered=bool(worker and worker.gst_number),
+        notes=f"Auto-linked from Job Work ({worker.worker_code if worker else order.order_number})",
+        created_by=user,
+    )
+
+
+def _serialize_po_summary(po):
+    items = list(po.items.select_related("product", "uom").all())
+    total_amt = sum(((it.quantity or ZERO) * (it.rate or ZERO) for it in items), ZERO)
+    total_tax = sum((it.tax_amount or ZERO for it in items), ZERO)
+    total_qty = sum((it.quantity or ZERO for it in items), ZERO)
+    return {
+        "id": po.id,
+        "order_number": po.order_number,
+        "status": po.status,
+        "status_display": po.get_status_display(),
+        "order_date": po.order_date.isoformat() if po.order_date else None,
+        "expected_delivery": po.expected_delivery.isoformat() if po.expected_delivery else None,
+        "supplier": po.supplier_id,
+        "supplier_name": po.supplier.name if po.supplier_id else "",
+        "total_qty": float(total_qty),
+        "total_amount": float(total_amt),
+        "grand_total": float(total_amt + total_tax),
+        "remarks": po.remarks or "",
+        "approval_remarks": po.approval_remarks or "",
+        "created_by_name": (
+            po.created_by.get_full_name() or po.created_by.username if po.created_by_id else None
+        ),
+        "approved_by_name": (
+            po.approved_by.get_full_name() or po.approved_by.username if po.approved_by_id else None
+        ),
+        "approved_at": po.approved_at.isoformat() if po.approved_at else None,
+    }
+
+
+@transaction.atomic
+def raise_jobwork_po(
+    company,
+    order_id,
+    user,
+    *,
+    worker_id=None,
+    supplier_id=None,
+    quantity=None,
+    rate=None,
+    expected_delivery=None,
+    remarks="",
+    auto_approve=False,
+):
+    """
+    Raises a standard Purchase Order (as-usual PO flow) linked to a Job Work Order.
+    - Manager calls with auto_approve=False -> creates a Draft PO for Admin approval.
+    - Admin Direct Pay calls with auto_approve=True -> auto-generates an Approved PO.
+    """
+    from decimal import ROUND_HALF_UP
+    from apps.accounting.services import get_financial_year_for_date
+    from apps.purchases.models import PurchaseOrder, PurchaseOrderItem
+    from apps.purchases.utils.po_number import generate_po_number
+    from apps.suppliers.models import Supplier
+
+    order = (
+        JobWorkOrder.objects.select_for_update()
+        .select_related("product", "uom", "warehouse")
+        .filter(company=company, pk=order_id)
+        .first()
+    )
+    if not order:
+        raise ValidationError("Job work order not found.")
+    if order.status == JobWorkOrder.STATUS_CANCELLED:
+        raise ValidationError("Cannot raise a PO for a cancelled job work order.")
+
+    active_assignments = list(
+        JobWorkAssignment.objects.filter(stage__job_order=order)
+        .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+        .select_related("worker", "job_type", "stage__category")
+        .prefetch_related("receipts")
+        .order_by("stage__sequence", "id")
+    )
+
+    worker = None
+    if worker_id:
+        worker = JobWorker.objects.filter(company=company, pk=worker_id).first()
+        if not worker:
+            raise ValidationError({"worker": "Job worker not found."})
+    elif active_assignments:
+        worker = active_assignments[0].worker
+
+    if supplier_id:
+        supplier = Supplier.objects.filter(company=company, pk=supplier_id, is_deleted=False).first()
+        if not supplier:
+            raise ValidationError({"supplier": "Supplier not found."})
+    else:
+        supplier = _get_or_create_supplier_for_worker(company, worker, order, user)
+
+    # Infer quantity & rate from active receipts / assignments if not explicitly passed
+    total_good = sum(
+        (sum((r.good_qty or ZERO for r in a.receipts.all()), ZERO) for a in active_assignments),
+        ZERO,
+    )
+    total_assigned = sum((a.assigned_qty or ZERO for a in active_assignments), ZERO)
+
+    if quantity not in (None, ""):
+        po_qty = _decimal(quantity, "quantity", positive=True)
+    elif total_good > ZERO:
+        po_qty = total_good
+    elif total_assigned > ZERO:
+        po_qty = total_assigned
+    else:
+        po_qty = order.qty_for_job_work
+
+    if rate not in (None, ""):
+        po_rate = _decimal(rate, "rate")
+    else:
+        matching_assign = next(
+            (a for a in active_assignments if (not worker or a.worker_id == worker.id) and (a.rate or ZERO) > ZERO),
+            None,
+        ) or next((a for a in active_assignments if (a.rate or ZERO) > ZERO), None)
+        po_rate = matching_assign.rate if matching_assign else ZERO
+
+    today = timezone.localdate()
+    fy = get_financial_year_for_date(company, today)
+    po_number = generate_po_number(company, fy)
+
+    default_remarks = (
+        f"Job Work PO for {order.order_number}"
+        + (f" · Worker: {worker.name} ({worker.worker_code})" if worker else "")
+        + (f" · Warehouse: {order.warehouse.name}" if order.warehouse_id else "")
+    )
+    po_remarks = (remarks or "").strip() or default_remarks
+
+    po = PurchaseOrder.objects.create(
+        company=company,
+        supplier=supplier,
+        order_number=po_number,
+        expected_delivery=expected_delivery or order.due_date,
+        status="approved" if auto_approve else "draft",
+        source="job_work",
+        source_job_work_order=order,
+        source_sales_order=order.sales_order if order.sales_order_id else None,
+        remarks=po_remarks,
+        shipping_name=(order.warehouse.name if order.warehouse_id else "")[:255],
+        shipping_address_line1=(order.warehouse.location if order.warehouse_id else "")[:255],
+        approved_by=user if auto_approve else None,
+        approved_at=timezone.now() if auto_approve else None,
+        approval_remarks="Auto-generated & approved via Admin Direct Pay" if auto_approve else "",
+        financial_year=fy,
+        created_by=user,
+    )
+
+    PurchaseOrderItem.objects.create(
+        purchase_order=po,
+        product=order.product,
+        quantity=po_qty.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP),
+        uom=order.uom,
+        rate=po_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+    )
+
+    log(
+        order,
+        "po_raised",
+        f"{'Auto-generated & approved' if auto_approve else 'Raised draft'} Purchase Order {po.order_number} "
+        f"for {supplier.name} ({po_qty:.2f} {order.uom.code} @ ₹{po_rate:.2f} = ₹{(po_qty * po_rate):.2f}).",
+        user,
+    )
+    return po
+
+
+@transaction.atomic
+def admin_direct_pay_order(
+    company,
+    order_id,
+    user,
+    *,
+    worker_id=None,
+    supplier_id=None,
+    amount=None,
+    tds_amount=0,
+    quantity=None,
+    rate=None,
+    payment_date=None,
+    payment_mode="NEFT",
+    payment_reference="",
+    term_label="",
+    remarks="",
+):
+    """
+    Admin one-click Direct Pay for a Job Work Order:
+    1. Automatically generates & approves a Purchase Order (or auto-approves an existing draft PO on this order).
+    2. Records the payment release immediately on the Job Work Order & Accounts ledger.
+    """
+    from rest_framework.exceptions import PermissionDenied
+    from apps.purchases.models import PurchaseOrder
+    from ..permissions import is_company_admin
+
+    if not is_company_admin(user, company):
+        raise PermissionDenied("Only Admin can perform Direct Pay with auto-generated PO.")
+
+    order = (
+        JobWorkOrder.objects.select_for_update()
+        .select_related("product", "uom", "warehouse")
+        .filter(company=company, pk=order_id)
+        .first()
+    )
+    if not order:
+        raise ValidationError("Job work order not found.")
+    if order.status == JobWorkOrder.STATUS_CANCELLED:
+        raise ValidationError("Cannot direct pay a cancelled job work order.")
+
+    accounts_before = get_order_accounts(order)
+    summary = accounts_before["summary"]
+
+    active_assignments = list(
+        JobWorkAssignment.objects.filter(stage__job_order=order)
+        .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+        .select_related("worker")
+        .order_by("stage__sequence", "id")
+    )
+    resolved_worker_id = worker_id or (active_assignments[0].worker_id if active_assignments else None)
+
+    tds = _decimal(tds_amount, "tds_amount")
+    if amount not in (None, ""):
+        pay_amt = _decimal(amount, "amount", positive=True)
+    else:
+        qty_val = _decimal(quantity, "quantity", positive=True) if quantity not in (None, "") else order.qty_for_job_work
+        rate_val = _decimal(rate, "rate") if rate not in (None, "") else ZERO
+        inferred = (
+            qty_val * rate_val
+            if rate_val > ZERO
+            else Decimal(str(summary["balance_payable"] or summary["earned_net_payable"] or summary["estimated_value"] or 0))
+        )
+        pay_amt = max(ZERO, inferred - tds)
+        if pay_amt <= ZERO:
+            raise ValidationError({"amount": "Enter a payment amount or rate greater than zero."})
+
+    # Step 1: Ensure an Approved PO exists for this Job Work Order (auto-create or auto-approve draft)
+    existing_po = (
+        PurchaseOrder.objects.filter(company=company, source_job_work_order=order, is_deleted=False)
+        .exclude(status="cancelled")
+        .order_by("-id")
+        .first()
+    )
+    po_auto_created = False
+    if existing_po:
+        po = existing_po
+        if po.status == "draft":
+            po.status = "approved"
+            po.approved_by = user
+            po.approved_at = timezone.now()
+            po.approval_remarks = "Auto-approved via Admin Direct Pay"
+            po.save(update_fields=["status", "approved_by", "approved_at", "approval_remarks", "updated_at"])
+            log(
+                order,
+                "po_approved",
+                f"Auto-approved existing Purchase Order {po.order_number} during Admin Direct Pay.",
+                user,
+            )
+    else:
+        po_qty = _decimal(quantity, "quantity", positive=True) if quantity not in (None, "") else (
+            Decimal(str(sum(row["good_qty"] for row in accounts_before["payable_breakdown"])))
+            if sum(row["good_qty"] for row in accounts_before["payable_breakdown"]) > 0
+            else order.qty_for_job_work
+        )
+        if rate not in (None, "") and _decimal(rate, "rate") > ZERO:
+            po_rate = _decimal(rate, "rate")
+        else:
+            po_rate = ((pay_amt + tds) / po_qty) if po_qty > ZERO else ZERO
+        po = raise_jobwork_po(
+            company,
+            order.pk,
+            user,
+            worker_id=resolved_worker_id,
+            supplier_id=supplier_id,
+            quantity=po_qty,
+            rate=po_rate,
+            remarks=remarks or f"Auto-generated via Admin Direct Pay for {order.order_number}",
+            auto_approve=True,
+        )
+        po_auto_created = True
+
+    # Step 2: Record the payment immediately on this Job Work Order
+    remaining_before = Decimal(str(summary["balance_payable"] or 0))
+    is_full = remaining_before <= ZERO or (pay_amt + tds) >= remaining_before - Decimal("0.01")
+    payment = record_payment(
+        company,
+        user,
+        job_order_id=order.pk,
+        worker_id=resolved_worker_id,
+        payment_type=JobWorkPayment.TYPE_FINAL if is_full else JobWorkPayment.TYPE_INSTALLMENT,
+        term_label=(term_label or f"Direct Pay ({po.order_number})")[:120],
+        payment_date=payment_date or timezone.localdate(),
+        amount=pay_amt,
+        tds_amount=tds,
+        payment_mode=payment_mode or "NEFT",
+        payment_reference=payment_reference or "",
+        remarks=(f"{remarks} · Auto PO {po.order_number}" if remarks else f"Admin Direct Pay · Auto PO {po.order_number}")[:255],
+    )
+
+    return {
+        "purchase_order": _serialize_po_summary(po),
+        "po_auto_created": po_auto_created,
+        "payment": payment,
+    }
+
+
 def get_order_accounts(order):
-    """Complete live multi-term accounts summary for a single Job Work Order."""
-    assignments = JobWorkAssignment.objects.filter(
-        stage__job_order=order
-    ).exclude(status=JobWorkAssignment.STATUS_CANCELLED)
-    estimated_value = sum(((a.assigned_qty or ZERO) * (a.rate or ZERO) for a in assignments), ZERO)
+    """Complete live multi-term accounts summary, payable breakdown & linked POs for a single Job Work Order."""
+    from apps.purchases.models import PurchaseOrder
+
+    assignments = list(
+        JobWorkAssignment.objects.filter(stage__job_order=order)
+        .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+        .select_related("stage__category", "stage__uom", "worker", "job_type__uom")
+        .prefetch_related("receipts__shortages", "receipts__bill_lines__bill", "shortages")
+        .order_by("stage__sequence", "id")
+    )
+
+    payable_breakdown = []
+    estimated_value = ZERO
+    earned_gross = ZERO
+    total_shortage_deductions = ZERO
+
+    for a in assignments:
+        qty_assigned = a.assigned_qty or ZERO
+        rate_val = a.rate or ZERO
+        est = qty_assigned * rate_val
+        estimated_value += est
+
+        recs = list(a.receipts.all())
+        good_qty = sum((r.good_qty or ZERO for r in recs), ZERO)
+        damaged_qty = sum((r.damaged_qty or ZERO for r in recs), ZERO)
+        missing_qty = sum((r.missing_qty or ZERO for r in recs), ZERO)
+        gross = good_qty * rate_val
+        earned_gross += gross
+
+        ded = sum((s.deduction_amount or ZERO for s in a.shortages.all() if not s.is_waived), ZERO)
+        total_shortage_deductions += ded
+        net = max(ZERO, gross - ded)
+
+        unbilled_cnt = 0
+        for r in recs:
+            is_billed = any(bl.bill.status != JobWorkBill.STATUS_CANCELLED for bl in r.bill_lines.all())
+            if not is_billed:
+                unbilled_cnt += 1
+
+        payable_breakdown.append(
+            {
+                "assignment_id": a.id,
+                "stage_name": a.stage.category.name,
+                "worker_id": a.worker_id,
+                "worker_name": a.worker.name,
+                "worker_code": a.worker.worker_code,
+                "worker_phone": a.worker.phone or "",
+                "worker_city": a.worker.city or "",
+                "job_type_name": a.job_type.name if a.job_type_id else "",
+                "uom_code": a.job_type.uom.code if a.job_type_id and a.job_type.uom_id else (order.uom.code if order.uom_id else ""),
+                "assigned_qty": float(qty_assigned),
+                "good_qty": float(good_qty),
+                "damaged_qty": float(damaged_qty),
+                "missing_qty": float(missing_qty),
+                "rate": float(rate_val),
+                "estimated_amount": float(est),
+                "earned_gross": float(gross),
+                "deductions": float(ded),
+                "earned_net": float(net),
+                "unbilled_receipts_count": unbilled_cnt,
+                "status": a.status,
+            }
+        )
+
+    earned_net_payable = max(ZERO, earned_gross - total_shortage_deductions)
 
     bills_qs = (
         JobWorkBill.objects.filter(
@@ -1289,10 +1690,29 @@ def get_order_accounts(order):
     bill_ids = [b.id for b in bills]
 
     billed_gross = sum((b.gross_amount or ZERO for b in bills), ZERO)
-    shortage_deductions = sum((b.deduction_amount or ZERO for b in bills), ZERO)
+    shortage_deductions = max(
+        total_shortage_deductions,
+        sum((b.deduction_amount or ZERO for b in bills), ZERO),
+    )
     gst_total = sum((b.gst_amount or ZERO for b in bills), ZERO)
     tds_total = sum((b.tds_amount or ZERO for b in bills), ZERO)
     total_billed_payable = sum((b.payable_amount or ZERO for b in bills), ZERO)
+
+    pos_qs = (
+        PurchaseOrder.objects.filter(
+            company=order.company,
+            source_job_work_order=order,
+            is_deleted=False,
+        )
+        .select_related("supplier", "created_by", "approved_by")
+        .prefetch_related("items__product", "items__uom")
+        .order_by("-created_at", "-id")
+    )
+    purchase_orders = [_serialize_po_summary(po) for po in pos_qs]
+    po_total = sum(
+        (Decimal(str(p["grand_total"])) for p in purchase_orders if p["status"] != "cancelled"),
+        ZERO,
+    )
 
     payments_qs = (
         JobWorkPayment.objects.filter(company=order.company)
@@ -1315,8 +1735,8 @@ def get_order_accounts(order):
     )
     planned_terms_total = sum((t.planned_amount or ZERO for t in terms), ZERO)
 
-    # Effective contract value = billed if billed > 0 else max(estimated from assignments, planned terms)
-    contract_total = max(total_billed_payable, estimated_value, planned_terms_total)
+    # Effective contract/payable basis: highest of billed, earned net, linked PO, estimated assignment cost, or planned terms
+    contract_total = max(total_billed_payable, earned_net_payable, po_total, estimated_value, planned_terms_total)
     balance_payable = max(ZERO, contract_total - total_paid)
     bill_balance_due = sum((b.balance_amount for b in bills), ZERO)
 
@@ -1326,6 +1746,9 @@ def get_order_accounts(order):
         "job_work_mode": order.job_work_mode,
         "summary": {
             "estimated_value": float(estimated_value),
+            "earned_gross": float(earned_gross),
+            "earned_net_payable": float(earned_net_payable),
+            "po_total": float(po_total),
             "planned_terms_total": float(planned_terms_total),
             "billed_gross": float(billed_gross),
             "shortage_deductions": float(shortage_deductions),
@@ -1344,6 +1767,8 @@ def get_order_accounts(order):
                 else 0.0
             ),
         },
+        "payable_breakdown": payable_breakdown,
+        "purchase_orders": purchase_orders,
         "terms": terms,
         "bills": bills,
         "payments": payments,

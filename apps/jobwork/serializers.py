@@ -899,9 +899,11 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     job_work_mode_display = serializers.CharField(source="get_job_work_mode_display", read_only=True)
     warehouse_name = serializers.SerializerMethodField()
     warehouse_code = serializers.SerializerMethodField()
+    warehouse_location = serializers.SerializerMethodField()
     warehouse_type = serializers.SerializerMethodField()
     warehouse_type_display = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
+    assigned_workers_detail = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     delivery_mode_display = serializers.CharField(source="get_delivery_mode_display", read_only=True)
     warehouse_status_display = serializers.CharField(source="get_warehouse_status_display", read_only=True)
@@ -932,8 +934,10 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "order_number",
             "job_work_mode", "job_work_mode_display",
-            "warehouse", "warehouse_name", "warehouse_code", "warehouse_type", "warehouse_type_display",
+            "warehouse", "warehouse_name", "warehouse_code", "warehouse_location",
+            "warehouse_type", "warehouse_type_display",
             "department", "department_name",
+            "assigned_workers_detail",
             "sales_order", "sales_order_number", "sales_order_status",
             "customer_name", "customer_po_ref",
             "sales_order_item", "product", "product_name", "product_code",
@@ -967,6 +971,9 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     def get_warehouse_code(self, obj):
         return obj.warehouse.code if obj.warehouse_id else None
 
+    def get_warehouse_location(self, obj):
+        return obj.warehouse.location if obj.warehouse_id else ""
+
     def get_warehouse_type(self, obj):
         return obj.warehouse.warehouse_type if obj.warehouse_id else None
 
@@ -975,6 +982,40 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
 
     def get_department_name(self, obj):
         return obj.department.name if obj.department_id else None
+
+    def get_assigned_workers_detail(self, obj):
+        rows = []
+        seen_assignments = set()
+        for stage in self._stages(obj):
+            if hasattr(stage, "_prefetched_objects_cache") and "assignments" in stage._prefetched_objects_cache:
+                assigns = stage.assignments.all()
+            else:
+                assigns = stage.assignments.select_related("worker", "job_type").all()
+            for a in assigns:
+                if a.status == "cancelled" or a.id in seen_assignments:
+                    continue
+                seen_assignments.add(a.id)
+                w = a.worker
+                rows.append(
+                    {
+                        "assignment_id": a.id,
+                        "worker_id": w.id,
+                        "worker_code": w.worker_code,
+                        "name": w.name,
+                        "contact_person": w.contact_person or "",
+                        "phone": w.phone or "",
+                        "address": w.address or "",
+                        "city": w.city or "",
+                        "gst_number": w.gst_number or "",
+                        "stage_name": stage.category.name,
+                        "job_type_name": a.job_type.name if a.job_type_id else "",
+                        "assigned_qty": float(a.assigned_qty or 0),
+                        "rate": float(a.rate or 0),
+                        "estimated_cost": float((a.assigned_qty or 0) * (a.rate or 0)),
+                        "status": a.status,
+                    }
+                )
+        return rows
 
     def get_sales_order_number(self, obj):
         return obj.sales_order.order_number if obj.sales_order_id else None

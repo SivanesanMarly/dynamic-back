@@ -256,6 +256,8 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         "reservations": PERM_VIEW,
         "accounts": PERM_VIEW,
         "update_status": PERM_VIEW,
+        "raise_po": PERM_VIEW,
+        "direct_pay": PERM_VIEW,
         "create": PERM_ORDER_CREATE,
         "partial_update": PERM_ORDER_EDIT,
         "cancel": PERM_ORDER_EDIT,
@@ -427,6 +429,8 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             "order_number": data["order_number"],
             "job_work_mode": data["job_work_mode"],
             "summary": data["summary"],
+            "payable_breakdown": data["payable_breakdown"],
+            "purchase_orders": data["purchase_orders"],
             "terms": JobWorkPaymentTermSerializer(data["terms"], many=True, context=ctx).data,
             "bills": JobWorkBillSerializer(data["bills"], many=True, context=ctx).data,
             "payments": JobWorkPaymentSerializer(data["payments"], many=True, context=ctx).data,
@@ -445,6 +449,62 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
             raise DRFValidationError({"terms": "Send a list of payment terms."})
         operations.save_order_payment_terms(order.pk, request.user, terms_in)
         return Response(self._serialize_order_accounts(order, request))
+
+    @action(detail=True, methods=["post"], url_path="raise-po")
+    def raise_po(self, request, pk=None):
+        """
+        Manager / Admin raises a standard Draft Purchase Order (as-usual PO approval flow)
+        for this Job Work Order.
+        """
+        order = self.get_object()
+        company = self.get_company()
+        data = request.data or {}
+        po = operations.raise_jobwork_po(
+            company,
+            order.pk,
+            request.user,
+            worker_id=data.get("worker"),
+            supplier_id=data.get("supplier"),
+            quantity=data.get("quantity"),
+            rate=data.get("rate"),
+            expected_delivery=data.get("expected_delivery"),
+            remarks=data.get("remarks", ""),
+            auto_approve=False,
+        )
+        accounts_data = self._serialize_order_accounts(order, request)
+        accounts_data["purchase_order"] = operations._serialize_po_summary(po)
+        return Response(accounts_data, status=201)
+
+    @action(detail=True, methods=["post"], url_path="direct-pay")
+    def direct_pay(self, request, pk=None):
+        """
+        Admin Direct Pay: auto-generates & approves a Purchase Order and records the payment
+        on this Job Work Order in one step.
+        """
+        order = self.get_object()
+        company = self.get_company()
+        data = request.data or {}
+        result = operations.admin_direct_pay_order(
+            company,
+            order.pk,
+            request.user,
+            worker_id=data.get("worker"),
+            supplier_id=data.get("supplier"),
+            amount=data.get("amount"),
+            tds_amount=data.get("tds_amount", 0),
+            quantity=data.get("quantity"),
+            rate=data.get("rate"),
+            payment_date=data.get("payment_date"),
+            payment_mode=data.get("payment_mode", "NEFT"),
+            payment_reference=data.get("payment_reference", ""),
+            term_label=data.get("term_label", ""),
+            remarks=data.get("remarks", ""),
+        )
+        accounts_data = self._serialize_order_accounts(order, request)
+        accounts_data["purchase_order"] = result["purchase_order"]
+        accounts_data["po_auto_created"] = result["po_auto_created"]
+        accounts_data["payment"] = JobWorkPaymentSerializer(result["payment"], context={"request": request}).data
+        return Response(accounts_data, status=201)
 
     # ---- stock check (request -> response) ---------------------------
     @action(detail=False, methods=["get"], url_path="stock-check")
