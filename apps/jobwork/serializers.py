@@ -900,6 +900,9 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
     warehouse_name = serializers.SerializerMethodField()
     warehouse_code = serializers.SerializerMethodField()
     warehouse_location = serializers.SerializerMethodField()
+    warehouse_address = serializers.SerializerMethodField()
+    warehouse_phone = serializers.SerializerMethodField()
+    warehouse_contact_person = serializers.SerializerMethodField()
     warehouse_type = serializers.SerializerMethodField()
     warehouse_type_display = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
@@ -935,6 +938,7 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
             "id", "order_number",
             "job_work_mode", "job_work_mode_display",
             "warehouse", "warehouse_name", "warehouse_code", "warehouse_location",
+            "warehouse_address", "warehouse_phone", "warehouse_contact_person",
             "warehouse_type", "warehouse_type_display",
             "department", "department_name",
             "assigned_workers_detail",
@@ -973,6 +977,17 @@ class JobWorkOrderSerializer(serializers.ModelSerializer):
 
     def get_warehouse_location(self, obj):
         return obj.warehouse.location if obj.warehouse_id else ""
+
+    def get_warehouse_address(self, obj):
+        if not obj.warehouse_id:
+            return ""
+        return obj.warehouse.address or obj.warehouse.location or ""
+
+    def get_warehouse_phone(self, obj):
+        return obj.warehouse.phone if obj.warehouse_id else ""
+
+    def get_warehouse_contact_person(self, obj):
+        return obj.warehouse.contact_person if obj.warehouse_id else ""
 
     def get_warehouse_type(self, obj):
         return obj.warehouse.warehouse_type if obj.warehouse_id else None
