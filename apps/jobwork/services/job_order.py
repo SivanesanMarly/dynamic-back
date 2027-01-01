@@ -72,29 +72,71 @@ def _check_skip_reason(reason_type, reason):
         raise ValidationError({"skip_reason": "Please write the reason."})
 
 
+def stage_received_good(stage):
+    """Total good_qty received across non-cancelled assignments on this stage."""
+    from django.db.models import Sum
+    from ..models import JobWorkStageReceipt
+
+    total = (
+        JobWorkStageReceipt.objects.filter(
+            assignment__stage=stage,
+        )
+        .exclude(assignment__status="cancelled")
+        .aggregate(t=Sum("good_qty"))["t"]
+    )
+    return total or ZERO
+
+
+def prev_active_stage(stage):
+    """Return the immediately preceding non-skipped stage in the same order, or None."""
+    return (
+        stage.job_order.stages.filter(sequence__lt=stage.sequence)
+        .exclude(status=S.STATUS_SKIPPED)
+        .order_by("-sequence", "-id")
+        .first()
+    )
+
+
+def stage_available_from_prev(stage):
+    """
+    Maximum cumulative quantity that can be started on `stage`:
+    - First non-skipped stage (or when previous stage is completed): stage.planned_qty.
+    - Otherwise (previous stage still in progress with split receipts): previous stage's received good qty,
+      capped at stage.planned_qty.
+    """
+    planned = stage.planned_qty if stage.planned_qty is not None else stage.job_order.qty_for_job_work
+    prev = prev_active_stage(stage)
+    if not prev or prev.status == S.STATUS_COMPLETED:
+        return planned
+    return min(planned, stage_received_good(prev))
+
+
 # ──────────────────── stage state machine ────────────────────
 def refresh_states(order):
     """
     Re-calculates which stages are Ready / Locked and the order status.
 
-    Rule: a stage becomes Ready only when every stage before it is
-    Completed or Skipped.  Only the first not-finished stage can be Ready.
+    Rule: a stage becomes Ready when:
+    1. Every stage before it is Completed or Skipped, OR
+    2. The immediately preceding non-skipped stage has received at least 1 good piece
+       (split-batch handoff: e.g. 100 pcs finished Weaving can immediately start Dyeing).
     """
     if order.status == O.STATUS_CANCELLED:
         return order
 
-    previous_done = True
+    can_unlock_next = True
     for stage in order.stages.order_by("sequence", "id"):
         if stage.status in (S.STATUS_COMPLETED, S.STATUS_SKIPPED):
             continue
         if stage.status == S.STATUS_IN_PROGRESS:
-            previous_done = False
+            # Allow the next stage to unlock in parallel if this stage already has split good output
+            can_unlock_next = stage_received_good(stage) > ZERO
             continue
-        wanted = S.STATUS_READY if previous_done else S.STATUS_LOCKED
+        wanted = S.STATUS_READY if can_unlock_next else S.STATUS_LOCKED
         if stage.status != wanted:
             stage.status = wanted
             stage.save(update_fields=["status", "updated_at"])
-        previous_done = False
+        can_unlock_next = stage_received_good(stage) > ZERO
 
     stages = list(order.stages.all())
     if stages and all(s.is_done for s in stages):

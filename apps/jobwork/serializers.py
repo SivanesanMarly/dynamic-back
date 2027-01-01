@@ -830,6 +830,9 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
     skipped_by_name = serializers.SerializerMethodField()
     assigned_total = serializers.SerializerMethodField()
     received_total = serializers.SerializerMethodField()
+    available_from_prev_stage = serializers.SerializerMethodField()
+    ready_to_start_qty = serializers.SerializerMethodField()
+    prev_stage_name = serializers.SerializerMethodField()
     has_job_sheet = serializers.SerializerMethodField()
 
     class Meta:
@@ -838,7 +841,9 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
             "id", "category", "category_name", "category_code", "sequence",
             "status", "status_display",
             "planned_qty", "uom", "uom_code", "completed_qty",
-            "assigned_total", "received_total", "has_job_sheet",
+            "assigned_total", "received_total",
+            "available_from_prev_stage", "ready_to_start_qty", "prev_stage_name",
+            "has_job_sheet",
             "start_date", "due_date", "notes", "started_at",
             "completed_by_name", "completed_at", "completion_remarks",
             "skipped_by_name", "skipped_at",
@@ -867,6 +872,21 @@ class JobWorkStageSerializer(serializers.ModelSerializer):
                 from django.db.models import Sum
                 total += a.receipts.aggregate(t=Sum("good_qty"))["t"] or 0
         return total
+
+    def get_available_from_prev_stage(self, obj):
+        from .services.job_order import stage_available_from_prev
+        return float(stage_available_from_prev(obj))
+
+    def get_ready_to_start_qty(self, obj):
+        from .services.job_order import stage_available_from_prev
+        avail = float(stage_available_from_prev(obj))
+        assigned = float(self.get_assigned_total(obj) or 0)
+        return max(0.0, round(avail - assigned, 4))
+
+    def get_prev_stage_name(self, obj):
+        from .services.job_order import prev_active_stage
+        prev = prev_active_stage(obj)
+        return prev.category.name if prev else None
 
     def get_has_job_sheet(self, obj):
         try:

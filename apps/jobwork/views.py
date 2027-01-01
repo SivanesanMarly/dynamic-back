@@ -677,7 +677,8 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
         Issue Material DC without a separate 'Assign Worker' step.
         """
         stage = self.get_object()
-        assignment = operations.ensure_external_stage_assignment(stage.pk, request.user)
+        qty = (request.data or {}).get("qty")
+        assignment = operations.ensure_external_stage_assignment(stage.pk, request.user, qty=qty)
         resp = self._respond(stage.job_order_id)
         resp.data["assignment_id"] = assignment.pk
         return resp
