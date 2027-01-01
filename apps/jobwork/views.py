@@ -311,6 +311,14 @@ class JobWorkOrderViewSet(JobWorkBaseViewSet):
         order = self.get_queryset().prefetch_related("logs__stage__category", "logs__performed_by").get(pk=order_id)
         return Response(JobWorkOrderDetailSerializer(order, context=self.get_serializer_context()).data, status=code)
 
+    def retrieve(self, request, *args, **kwargs):
+        order = self.get_object()
+        if order.status not in (JobWorkOrder.STATUS_COMPLETED, JobWorkOrder.STATUS_CANCELLED):
+            if any(s.status == JobWorkStage.STATUS_LOCKED for s in order.stages.all()):
+                svc.refresh_states(order)
+                return self._respond(order.id)
+        return super().retrieve(request, *args, **kwargs)
+
     # ---- create (normal or Admin Force Place Order) -------------------
     def create(self, request, *args, **kwargs):
         ser = JobWorkOrderCreateSerializer(data=request.data)
