@@ -260,11 +260,12 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
     net_billable_value = serializers.SerializerMethodField()
     is_billed = serializers.SerializerMethodField()
     bill_number = serializers.SerializerMethodField()
+    damage_photo_url = serializers.SerializerMethodField()
 
     class Meta:
         model = JobWorkStageReceipt
         fields = [
-            "id", "receipt_number", "assignment",
+            "id", "receipt_number", "split_number", "assignment",
             "order_id", "order_number", "stage_id", "stage_name",
             "worker_id", "worker_name", "worker_code", "job_type_name", "rate",
             "warehouse", "warehouse_name",
@@ -272,11 +273,22 @@ class JobWorkStageReceiptSerializer(serializers.ModelSerializer):
             "uom", "uom_code",
             "receipt_date", "good_qty", "damaged_qty", "missing_qty", "waste_qty", "rejected_qty",
             "damage_deduction_rate", "missing_deduction_rate", "damage_notes",
+            "damage_report", "damage_photo", "damage_photo_url",
             "yield_percent", "rolls_used", "pullers_used",
             "gross_value", "shortage_deduction", "net_billable_value", "is_billed", "bill_number",
             "remarks", "received_by_name", "created_at",
         ]
         read_only_fields = fields
+
+    def get_damage_photo_url(self, obj):
+        if not obj.damage_photo:
+            return None
+        request = self.context.get("request")
+        try:
+            url = obj.damage_photo.url
+        except Exception:
+            return None
+        return request.build_absolute_uri(url) if request else url
 
     def get_received_by_name(self, obj):
         return _op_user_name(obj.received_by)

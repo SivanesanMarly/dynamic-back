@@ -557,6 +557,8 @@ def receive(
     damage_deduction_rate=0,
     missing_deduction_rate=0,
     damage_notes="",
+    damage_report="",
+    damage_photo=None,
 ):
     from rest_framework.exceptions import PermissionDenied
     from ..permissions import can_receive_jobwork_output
@@ -609,12 +611,14 @@ def receive(
             }
         )
 
+    split_number = assignment.receipts.count() + 1
     receipt = JobWorkStageReceipt.objects.create(
         company=company,
         assignment=assignment,
         warehouse=warehouse,
         output_product=output_product,
         uom=uom,
+        split_number=split_number,
         good_qty=good_qty,
         waste_qty=waste_qty,
         rejected_qty=rejected_qty,
@@ -623,6 +627,8 @@ def receive(
         damage_deduction_rate=damage_deduction_rate,
         missing_deduction_rate=missing_deduction_rate,
         damage_notes=(damage_notes or "")[:255],
+        damage_report=(damage_report or "").strip(),
+        damage_photo=damage_photo,
         rolls_used=rolls_used,
         pullers_used=pullers_used,
         receipt_date=receipt_date,

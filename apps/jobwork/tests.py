@@ -1854,5 +1854,61 @@ class OperationalOverhaulTests(Base):
         dp_int = self.post(f"/api/jobwork/orders/{int_id}/direct-pay/", {"amount": "250"})
         self.assertEqual(dp_int.status_code, 400)
 
+    def test_split_receive_dc_with_damage_report_and_photo_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(self.admin)
+        so, line = self.make_order(D("100"))
+        order_res = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line.id,
+                "job_work_mode": "external",
+                "qty_for_job_work": "100",
+                "delivery_mode": "full",
+            },
+        )
+        self.assertEqual(order_res.status_code, 201, order_res.json())
+        stage_id = order_res.json()["stages"][0]["id"]
+        assign_id = self.post(f"/api/jobwork/stages/{stage_id}/prepare-external/", {}).json()["assignment_id"]
+
+        # Split #1: receive 40 good + 5 damaged with damage_report + photo upload (multipart)
+        photo = SimpleUploadedFile("damage1.jpg", b"\xff\xd8\xff\xe0test-jpeg", content_type="image/jpeg")
+        r1 = self.client.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign_id,
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "40",
+                "damaged_qty": "5",
+                "damage_notes": "Broken sliders",
+                "damage_report": "5 pieces had bent slider teeth in split batch 1",
+                "damage_photo": photo,
+            },
+            format="multipart",
+            **self.H,
+        )
+        self.assertEqual(r1.status_code, 201, r1.json())
+        d1 = r1.json()
+        self.assertEqual(d1["split_number"], 1)
+        self.assertEqual(d1["damage_report"], "5 pieces had bent slider teeth in split batch 1")
+        self.assertTrue(d1["damage_photo_url"])
+
+        # Split #2: receive remaining 55 good
+        r2 = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign_id,
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "55",
+            },
+        )
+        self.assertEqual(r2.status_code, 201, r2.json())
+        self.assertEqual(r2.json()["split_number"], 2)
+
 
 
