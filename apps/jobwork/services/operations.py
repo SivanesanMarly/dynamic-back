@@ -215,33 +215,21 @@ def ensure_external_stage_assignment(stage_id, user):
         return existing
 
     company = order.company
-    wh = order.warehouse
-    wh_name = (wh.name if wh else "External Workshop").strip()
-    worker = None
-    if wh:
-        worker = (
-            JobWorker.objects.filter(company=company, is_deleted=False, warehouse=wh)
-            .order_by("id")
-            .first()
+    worker = (
+        JobWorker.objects.filter(
+            company=company, is_active=True, is_deleted=False, categories=stage.category
         )
-    if not worker:
-        worker = (
-            JobWorker.objects.filter(company=company, is_deleted=False, name__iexact=wh_name)
-            .order_by("id")
-            .first()
-        )
-        if worker and wh and not worker.warehouse_id:
-            worker.warehouse = wh
-            worker.save(update_fields=["warehouse", "updated_at"])
+        .order_by("id")
+        .first()
+        or JobWorker.objects.filter(company=company, is_active=True, is_deleted=False)
+        .order_by("id")
+        .first()
+    )
     if not worker:
         worker = JobWorker.objects.create(
             company=company,
-            warehouse=wh,
-            name=wh_name,
-            contact_person=(wh.contact_person if wh else "")[:150],
-            phone=((wh.phone if wh and wh.phone else "0000000000"))[:20],
-            address=(wh.address if wh else ""),
-            city=(wh.location if wh else "")[:100],
+            name="Default Job Worker",
+            phone="0000000000",
             created_by=user,
         )
     if not worker.categories.filter(pk=stage.category_id).exists():
@@ -276,7 +264,7 @@ def ensure_external_stage_assignment(stage_id, user):
         None,
         user,
         due_date=stage.due_date or order.due_date,
-        notes=f"Auto-linked from External Workshop {wh.code} · {wh.name}" if wh else "Auto-linked External Workshop",
+        notes=f"Auto-assigned to Job Worker {worker.name}",
     )
 
 

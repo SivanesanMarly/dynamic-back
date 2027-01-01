@@ -1796,14 +1796,12 @@ class OperationalOverhaulTests(Base):
         order_id = order_data["id"]
         stage_id = order_data["stages"][0]["id"]
 
-        # 1. prepare-external auto-creates & interlinks JobWorker to External Warehouse
+        # 1. prepare-external auto-assigns an active JobWorker to the stage
         prep = self.post(f"/api/jobwork/stages/{stage_id}/prepare-external/", {})
         self.assertEqual(prep.status_code, 200, prep.json())
         assign_id = prep.json()["assignment_id"]
         self.assertTrue(assign_id)
-        linked_worker = JobWorker.objects.filter(company=self.company, warehouse=self.wh1).first()
-        self.assertIsNotNone(linked_worker)
-        self.assertEqual(linked_worker.name, "A1 Workshop")
+        self.assertEqual(prep.json()["stages"][0]["assignments"][0]["worker"], self.worker["id"])
 
         # 2. Deferred inventory issue from user's own (internal) warehouse holds stock deduction
         self.wh2.warehouse_type = "internal"

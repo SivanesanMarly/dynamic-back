@@ -113,12 +113,10 @@ def refresh_states(order):
 # ───────────────────────────── create ──────────────────────────────
 def _resolve_mode_warehouse(company, job_work_mode, warehouse_id=None, department=None):
     """
-    Resolve and validate the Internal/External warehouse for a Job Work Order.
-    - If warehouse_id is passed, ensure it belongs to the company and matches job_work_mode
-      (internal/both for Internal Job Work; external/both for External Job Work).
-    - If department is provided (Internal mode) and warehouse_id is omitted, use department.warehouse
-      when compatible.
-    - Otherwise auto-select the company's first active exact-type warehouse, falling back to 'both'.
+    Resolve the company warehouse for a Job Work Order.
+    External Job Work orders go to Job Workers (no 'External Warehouse' concept);
+    if warehouse_id is explicitly provided, validate it belongs to the company.
+    Internal Job Work defaults to the department's warehouse or first active company warehouse.
     """
     from apps.inventory.models import Warehouse
 
@@ -129,44 +127,19 @@ def _resolve_mode_warehouse(company, job_work_mode, warehouse_id=None, departmen
         ).first()
         if not wh:
             raise ValidationError({"warehouse": "Selected warehouse was not found or is inactive."})
-        if mode == O.MODE_INTERNAL and wh.warehouse_type == Warehouse.TYPE_EXTERNAL:
-            raise ValidationError(
-                {
-                    "warehouse": (
-                        f"'{wh.code} – {wh.name}' is an External Warehouse. "
-                        "Select an Internal (or General) warehouse for Internal Job Work."
-                    )
-                }
-            )
-        if mode == O.MODE_EXTERNAL and wh.warehouse_type == Warehouse.TYPE_INTERNAL:
-            raise ValidationError(
-                {
-                    "warehouse": (
-                        f"'{wh.code} – {wh.name}' is an Internal Warehouse. "
-                        "Select an External (or General) warehouse for External Job Work."
-                    )
-                }
-            )
         return wh
 
-    if mode == O.MODE_INTERNAL and department and getattr(department, "warehouse_id", None):
+    if mode == O.MODE_EXTERNAL:
+        return None
+
+    if department and getattr(department, "warehouse_id", None):
         dept_wh = department.warehouse
         if dept_wh and dept_wh.is_active and not dept_wh.is_deleted and dept_wh.warehouse_type != Warehouse.TYPE_EXTERNAL:
             return dept_wh
 
-    exact = (
-        Warehouse.objects.filter(
-            company=company, is_active=True, is_deleted=False, warehouse_type=mode
-        )
-        .order_by("id")
-        .first()
-    )
-    if exact:
-        return exact
     return (
-        Warehouse.objects.filter(
-            company=company, is_active=True, is_deleted=False, warehouse_type=Warehouse.TYPE_BOTH
-        )
+        Warehouse.objects.filter(company=company, is_active=True, is_deleted=False)
+        .exclude(warehouse_type=Warehouse.TYPE_EXTERNAL)
         .order_by("id")
         .first()
     )
