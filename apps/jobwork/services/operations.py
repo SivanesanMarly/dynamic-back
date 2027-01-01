@@ -94,13 +94,26 @@ def assign(stage, worker, job_type, qty, rate, user, due_date=None, notes="", as
         raise ValidationError("Worker and work type must belong to this company.")
     if job_type.category_id != stage.category_id or not worker.categories.filter(pk=stage.category_id).exists():
         raise ValidationError("This worker/type cannot perform this stage.")
+    from .job_order import prev_active_stage, stage_available_from_prev
+
     planned = stage.planned_qty if stage.planned_qty is not None else stage.job_order.qty_for_job_work
+    max_allowed = stage_available_from_prev(stage)
     assigned = (
         stage.assignments.exclude(status="cancelled").aggregate(total=Sum("assigned_qty"))["total"]
         or ZERO
     )
-    if assigned + qty > planned:
-        remaining = max(ZERO, planned - assigned)
+    if assigned + qty > max_allowed:
+        remaining = max(ZERO, max_allowed - assigned)
+        prev = prev_active_stage(stage)
+        if prev and prev.status != JobWorkStage.STATUS_COMPLETED:
+            raise ValidationError(
+                {
+                    "assigned_qty": (
+                        f"Only {max_allowed} received from {prev.category.name} so far "
+                        f"({remaining} remaining to pass to {stage.category.name})."
+                    )
+                }
+            )
         raise ValidationError(
             {"assigned_qty": f"Assignments cannot exceed planned quantity ({remaining} remaining)."}
         )
@@ -185,14 +198,16 @@ def cancel_assignment(company, assignment_id, user, reason=""):
 
 
 @transaction.atomic
-def ensure_external_stage_assignment(stage_id, user):
+def ensure_external_stage_assignment(stage_id, user, qty=None):
     """
-    For External Job Work orders, the External Warehouse / Workshop IS the job worker.
-    Returns an existing active assignment on this stage, or automatically creates one
-    linked to the order's External Warehouse so the user can directly Issue Material DC
-    without any separate 'Assign Worker' step.
+    Prepares a stage for direct material issue / next-stage handoff:
+    - If `qty` is omitted and the stage already has an active assignment with nothing new to hand off,
+      returns the existing assignment.
+    - If the previous stage has newly received split-batch pieces (e.g. 100 pcs finished Weaving),
+      creates a split assignment for those 100 pcs on the next stage (e.g. Dyeing) immediately!
     """
     from ..models import JobWorkType
+    from .job_order import stage_available_from_prev
 
     stage = (
         JobWorkStage.objects.select_for_update()
@@ -205,14 +220,33 @@ def ensure_external_stage_assignment(stage_id, user):
     if stage.status not in (JobWorkStage.STATUS_READY, JobWorkStage.STATUS_IN_PROGRESS):
         raise ValidationError(f"Stage '{stage.category.name}' is not active.")
 
-    existing = (
-        stage.assignments.select_related("worker", "job_type__uom", "stage__category", "stage__job_order")
-        .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
-        .order_by("id")
-        .first()
+    already_assigned = (
+        stage.assignments.exclude(status=JobWorkAssignment.STATUS_CANCELLED).aggregate(total=Sum("assigned_qty"))[
+            "total"
+        ]
+        or ZERO
     )
-    if existing:
-        return existing
+    max_available = stage_available_from_prev(stage)
+    ready_to_start = max(ZERO, max_available - already_assigned)
+
+    if qty not in (None, ""):
+        requested_qty = _decimal(qty, "qty", positive=True)
+        if requested_qty > ready_to_start:
+            raise ValidationError(
+                {"qty": f"Only {ready_to_start} ready to pass to '{stage.category.name}' right now."}
+            )
+        target_qty = requested_qty
+    else:
+        if already_assigned > ZERO and ready_to_start <= ZERO:
+            existing = (
+                stage.assignments.select_related("worker", "job_type__uom", "stage__category", "stage__job_order")
+                .exclude(status=JobWorkAssignment.STATUS_CANCELLED)
+                .order_by("-id")
+                .first()
+            )
+            if existing:
+                return existing
+        target_qty = ready_to_start if ready_to_start > ZERO else (stage.planned_qty or order.qty_for_job_work)
 
     company = order.company
     worker = (
@@ -255,16 +289,15 @@ def ensure_external_stage_assignment(stage_id, user):
             created_by=user,
         )
 
-    qty = stage.planned_qty or order.qty_for_job_work
     return assign(
         stage,
         worker,
         jtype,
-        qty,
+        target_qty,
         None,
         user,
         due_date=stage.due_date or order.due_date,
-        notes=f"Auto-assigned to Job Worker {worker.name}",
+        notes=f"Split handoff ({target_qty}) to {stage.category.name}",
     )
 
 
@@ -557,6 +590,8 @@ def receive(
     damage_deduction_rate=0,
     missing_deduction_rate=0,
     damage_notes="",
+    damage_report="",
+    damage_photo=None,
 ):
     from rest_framework.exceptions import PermissionDenied
     from ..permissions import can_receive_jobwork_output
@@ -609,12 +644,14 @@ def receive(
             }
         )
 
+    split_number = assignment.receipts.count() + 1
     receipt = JobWorkStageReceipt.objects.create(
         company=company,
         assignment=assignment,
         warehouse=warehouse,
         output_product=output_product,
         uom=uom,
+        split_number=split_number,
         good_qty=good_qty,
         waste_qty=waste_qty,
         rejected_qty=rejected_qty,
@@ -623,6 +660,8 @@ def receive(
         damage_deduction_rate=damage_deduction_rate,
         missing_deduction_rate=missing_deduction_rate,
         damage_notes=(damage_notes or "")[:255],
+        damage_report=(damage_report or "").strip(),
+        damage_photo=damage_photo,
         rolls_used=rolls_used,
         pullers_used=pullers_used,
         receipt_date=receipt_date,
@@ -706,6 +745,10 @@ def receive(
     order.warehouse_updated_by = user
     order.warehouse_updated_at = timezone.now()
     order.save(update_fields=["warehouse_status", "warehouse_updated_by", "warehouse_updated_at", "updated_at"])
+
+    # Unlock the next stage in parallel as soon as any split batch good_qty is received
+    if good_qty > ZERO:
+        refresh_states(order)
 
     log(
         assignment.stage.job_order,

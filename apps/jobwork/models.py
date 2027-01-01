@@ -762,6 +762,20 @@ class JobWorkStageReceipt(CompanyAwareModel, BaseModel):
         help_text="Optional deduction rate (₹/unit) applied per missing piece.",
     )
     damage_notes = models.CharField(max_length=255, blank=True)
+    damage_report = models.TextField(
+        blank=True,
+        help_text="Detailed damage inspection report for this split receipt.",
+    )
+    damage_photo = models.FileField(
+        upload_to="jobwork/damage_photos/%Y/%m/",
+        null=True,
+        blank=True,
+        help_text="Uploaded photo evidence of damaged goods on this receive DC.",
+    )
+    split_number = models.PositiveIntegerField(
+        default=1,
+        help_text="Split batch sequence number (1, 2, 3...) for partial / split receipts.",
+    )
     rolls_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     pullers_used = models.DecimalField(max_digits=15, decimal_places=4, default=Decimal("0"))
     remarks = models.TextField(blank=True)

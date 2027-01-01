@@ -1854,5 +1854,116 @@ class OperationalOverhaulTests(Base):
         dp_int = self.post(f"/api/jobwork/orders/{int_id}/direct-pay/", {"amount": "250"})
         self.assertEqual(dp_int.status_code, 400)
 
+    def test_split_receive_dc_with_damage_report_and_photo_upload(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_authenticate(self.admin)
+        so, line = self.make_order(D("100"))
+        order_res = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line.id,
+                "job_work_mode": "external",
+                "qty_for_job_work": "100",
+                "delivery_mode": "full",
+            },
+        )
+        self.assertEqual(order_res.status_code, 201, order_res.json())
+        stage_id = order_res.json()["stages"][0]["id"]
+        assign_id = self.post(f"/api/jobwork/stages/{stage_id}/prepare-external/", {}).json()["assignment_id"]
+
+        # Split #1: receive 40 good + 5 damaged with damage_report + photo upload (multipart)
+        photo = SimpleUploadedFile("damage1.jpg", b"\xff\xd8\xff\xe0test-jpeg", content_type="image/jpeg")
+        r1 = self.client.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign_id,
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "40",
+                "damaged_qty": "5",
+                "damage_notes": "Broken sliders",
+                "damage_report": "5 pieces had bent slider teeth in split batch 1",
+                "damage_photo": photo,
+            },
+            format="multipart",
+            **self.H,
+        )
+        self.assertEqual(r1.status_code, 201, r1.json())
+        d1 = r1.json()
+        self.assertEqual(d1["split_number"], 1)
+        self.assertEqual(d1["damage_report"], "5 pieces had bent slider teeth in split batch 1")
+        self.assertTrue(d1["damage_photo_url"])
+
+        # Split #2: receive remaining 55 good
+        r2 = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign_id,
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "55",
+            },
+        )
+        self.assertEqual(r2.status_code, 201, r2.json())
+        self.assertEqual(r2.json()["split_number"], 2)
+
+    def test_split_batch_unlocks_next_stage_in_parallel(self):
+        self.client.force_authenticate(self.admin)
+        so, line = self.make_order(D("1000"))
+        order_res = self.post(
+            "/api/jobwork/orders/",
+            {
+                "sales_order_item": line.id,
+                "job_work_mode": "external",
+                "qty_for_job_work": "1000",
+                "delivery_mode": "full",
+            },
+        )
+        self.assertEqual(order_res.status_code, 201, order_res.json())
+        order_data = order_res.json()
+        order_id = order_data["id"]
+        stage1 = order_data["stages"][0]
+        stage2 = order_data["stages"][1]
+        self.assertEqual(stage1["status"], "ready")
+        self.assertEqual(stage2["status"], "locked")
+
+        # Start Stage 1 and receive a split batch of 100 PCS (900 PCS still remaining in Stage 1)
+        assign1_id = self.post(f"/api/jobwork/stages/{stage1['id']}/prepare-external/", {}).json()["assignment_id"]
+        rec1 = self.post(
+            "/api/jobwork/operations/receipts/",
+            {
+                "assignment": assign1_id,
+                "warehouse": self.wh1.id,
+                "output_product": self.product.id,
+                "uom": self.uom.id,
+                "good_qty": "100",
+            },
+        )
+        self.assertEqual(rec1.status_code, 201, rec1.json())
+
+        # Stage 2 should IMMEDIATELY unlock to 'ready' with 100 PCS available from Stage 1
+        refreshed = self.client.get(f"/api/jobwork/orders/{order_id}/", **self.H).json()
+        s1 = refreshed["stages"][0]
+        s2 = refreshed["stages"][1]
+        self.assertEqual(s1["status"], "in_progress")
+        self.assertEqual(s2["status"], "ready")
+        self.assertEqual(s2["available_from_prev_stage"], 100.0)
+        self.assertEqual(s2["ready_to_start_qty"], 100.0)
+
+        # User can immediately start Stage 2 for those 100 PCS
+        prep2 = self.post(f"/api/jobwork/stages/{stage2['id']}/prepare-external/", {"qty": "100"})
+        self.assertEqual(prep2.status_code, 200, prep2.json())
+        s2_after = prep2.json()["stages"][1]
+        self.assertEqual(s2_after["status"], "in_progress")
+        self.assertEqual(float(s2_after["assigned_total"]), 100.0)
+        self.assertEqual(s2_after["ready_to_start_qty"], 0.0)
+
+        # Trying to start more on Stage 2 before Stage 1 receives another split is blocked
+        over = self.post(f"/api/jobwork/stages/{stage2['id']}/prepare-external/", {"qty": "50"})
+        self.assertEqual(over.status_code, 400)
+
 
 

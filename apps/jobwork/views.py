@@ -677,7 +677,8 @@ class JobWorkStageViewSet(JobWorkBaseViewSet):
         Issue Material DC without a separate 'Assign Worker' step.
         """
         stage = self.get_object()
-        assignment = operations.ensure_external_stage_assignment(stage.pk, request.user)
+        qty = (request.data or {}).get("qty")
+        assignment = operations.ensure_external_stage_assignment(stage.pk, request.user, qty=qty)
         resp = self._respond(stage.job_order_id)
         resp.data["assignment_id"] = assignment.pk
         return resp
@@ -953,9 +954,13 @@ def _operation_queryset(company, resource, user=None):
     raise DRFValidationError("Unknown job work resource.")
 
 
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+
+
 class JobWorkOperationsView(CompanyScopedAPIView):
     """Phase 3-7 transactional list/create endpoints; strictly RBAC, member & tenant-scoped."""
 
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     permission_classes = [JobWorkPermission]
     permission_map = {"get": PERM_VIEW, "post": PERM_ORDER_EDIT}
 
@@ -1214,6 +1219,8 @@ class JobWorkOperationsView(CompanyScopedAPIView):
                 damage_deduction_rate=data.get("damage_deduction_rate", 0),
                 missing_deduction_rate=data.get("missing_deduction_rate", 0),
                 damage_notes=data.get("damage_notes", ""),
+                damage_report=data.get("damage_report", ""),
+                damage_photo=request.FILES.get("damage_photo"),
             )
             return Response(JobWorkStageReceiptSerializer(row, context={"request": request}).data, status=http.HTTP_201_CREATED)
 
